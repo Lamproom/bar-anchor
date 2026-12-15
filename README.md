@@ -1,4 +1,17 @@
-# bar-anchor
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Lamproom/brand/main/headers/bar-anchor-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Lamproom/brand/main/headers/bar-anchor-light.png">
+    <img alt="bar-anchor" src="https://raw.githubusercontent.com/Lamproom/brand/main/headers/bar-anchor-dark.png" width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Lamproom/bar-anchor/actions/workflows/ci.yml"><img src="https://github.com/Lamproom/bar-anchor/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Rust-crate-88c0d0" alt="Rust crate">
+  <img src="https://img.shields.io/badge/Wayland-Hyprland%20%C2%B7%20sway%20%C2%B7%20niri-a3be8c" alt="Wayland: Hyprland, sway and niri">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-b48ead" alt="MIT license"></a>
+</p>
 
 Open a panel from the waybar icon that was clicked. Waybar doesn't say where
 its modules are, so this asks the compositor instead: where the cursor is,
@@ -17,7 +30,8 @@ It's the shared crate behind the drawers of
 [Waybill](https://github.com/Lamproom/waybill),
 [Layover](https://github.com/Lamproom/layover),
 [Switchyard](https://github.com/Lamproom/switchyard),
-Tender and Daypress. Each one used to keep its own copy; by November 2026
+[Tender](https://github.com/Lamproom/tender) and
+[Daypress](https://github.com/Lamproom/daypress). Each one used to keep its own copy; by November 2026
 there were four versions of it. Building it with the `gtk` feature needs
 Rust 1.92.
 
