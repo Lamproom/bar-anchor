@@ -9,21 +9,21 @@ config says the icon is. `place` turns the answer into a panel rectangle and
 an origin, so the open animation unfolds out of the icon.
 
 It's the shared crate behind the drawers of
-[Roundhouse](https://github.com/NathanielInman/roundhouse),
-[Tannoy](https://github.com/NathanielInman/tannoy),
-[Logbook](https://github.com/NathanielInman/logbook),
-[Timetable](https://github.com/NathanielInman/timetable),
-[Tablet](https://github.com/NathanielInman/tablet),
-[Waybill](https://github.com/NathanielInman/waybill),
-[Layover](https://github.com/NathanielInman/layover),
-[Switchyard](https://github.com/NathanielInman/switchyard),
+[Roundhouse](https://github.com/Lamproom/roundhouse),
+[Tannoy](https://github.com/Lamproom/tannoy),
+[Logbook](https://github.com/Lamproom/logbook),
+[Timetable](https://github.com/Lamproom/timetable),
+[Tablet](https://github.com/Lamproom/tablet),
+[Waybill](https://github.com/Lamproom/waybill),
+[Layover](https://github.com/Lamproom/layover),
+[Switchyard](https://github.com/Lamproom/switchyard),
 Tender and Daypress. Each one used to keep its own copy; by November 2026
 there were four versions of it. Building it with the `gtk` feature needs
 Rust 1.92.
 
 ```toml
 [dependencies]
-bar-anchor = { git = "https://github.com/NathanielInman/bar-anchor", tag = "v0.4.1" }
+bar-anchor = { git = "https://github.com/Lamproom/bar-anchor", tag = "v0.4.1" }
 ```
 
 ```rust
@@ -134,7 +134,7 @@ writes the same kind of file. A `Unit` describes one; `render` is the file.
 use bar_anchor::setup::{self, KillMode, Start, Unit};
 
 let daemon = Unit {
-    documentation: Some("https://github.com/NathanielInman/tannoy".into()),
+    documentation: Some("https://github.com/Lamproom/tannoy".into()),
     kill_mode: Some(KillMode::Process),
     exit_75: true, // another daemon holds the lock: stop, not a failure
     ..Unit::new("tannoy.service", "Tannoy: now playing for waybar",
@@ -163,7 +163,7 @@ builds it into `/usr/local`, after dropping apt mirrors that don't resolve
 `PKG_CONFIG_PATH` and `LD_LIBRARY_PATH` for the rest of the job.
 
 ```yaml
-- uses: NathanielInman/bar-anchor/.github/actions/gtk4-layer-shell@v0.4.1
+- uses: Lamproom/bar-anchor/.github/actions/gtk4-layer-shell@v0.4.1
   with:
     version: v1.3.0                 # the default; checked against its commit
     packages: libgtk-4-bin          # more apt packages, if any
@@ -189,7 +189,7 @@ permissions:
   contents: read
 jobs:
   release:
-    uses: NathanielInman/bar-anchor/.github/workflows/release.yml@v0.4.1
+    uses: Lamproom/bar-anchor/.github/workflows/release.yml@v0.4.1
     permissions:
       contents: write
     with:
@@ -226,7 +226,7 @@ manifests in a job of its own, as whoever pushed the tag:
 ```yaml
 jobs:
   release:
-    uses: NathanielInman/bar-anchor/.github/workflows/release.yml@v0.4.1
+    uses: Lamproom/bar-anchor/.github/workflows/release.yml@v0.4.1
     permissions:
       contents: write
     with:

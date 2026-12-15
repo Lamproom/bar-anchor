@@ -4,7 +4,7 @@
 #
 #   jobs:
 #     release:
-#       uses: NathanielInman/bar-anchor/.github/workflows/release.yml@v0.4.1
+#       uses: Lamproom/bar-anchor/.github/workflows/release.yml@v0.4.1
 #       permissions:
 #         contents: write
 #       with:
@@ -220,7 +220,7 @@ jobs:
         with:
           # job.workflow_* name this workflow's own commit; a runner too old
           # to know them falls back to bar-anchor's main.
-          repository: ${{ job.workflow_repository || 'NathanielInman/bar-anchor' }}
+          repository: ${{ job.workflow_repository || 'Lamproom/bar-anchor' }}
           ref: ${{ job.workflow_sha || 'main' }}
           path: .bar-anchor
           persist-credentials: false

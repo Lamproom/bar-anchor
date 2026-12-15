@@ -9,7 +9,7 @@
 //!
 //! let exe = std::env::current_exe()?;
 //! let daemon = Unit {
-//!     documentation: Some("https://github.com/NathanielInman/tannoy".into()),
+//!     documentation: Some("https://github.com/Lamproom/tannoy".into()),
 //!     kill_mode: Some(KillMode::Process),
 //!     exit_75: true,
 //!     ..Unit::new(
@@ -406,7 +406,7 @@ mod tests {
     use super::*;
     use crate::testing::Scratch;
 
-    const DOCS: &str = "https://github.com/NathanielInman/switchyard";
+    const DOCS: &str = "https://github.com/Lamproom/switchyard";
 
     /// Switchyard's daemon unit, as `yard setup` writes it.
     fn switchyard_daemon() -> Unit {
@@ -441,7 +441,7 @@ mod tests {
         let want = "\
 [Unit]
 Description=Switchyard board: the panel your bar opens
-Documentation=https://github.com/NathanielInman/switchyard
+Documentation=https://github.com/Lamproom/switchyard
 PartOf=graphical-session.target
 After=graphical-session.target switchyard.service
 Wants=switchyard.service
@@ -465,7 +465,7 @@ WantedBy=graphical-session.target
         let want = "\
 [Unit]
 Description=Switchyard daemon: runs and watches your tasks
-Documentation=https://github.com/NathanielInman/switchyard
+Documentation=https://github.com/Lamproom/switchyard
 PartOf=graphical-session.target
 After=graphical-session.target
 
@@ -525,7 +525,7 @@ WantedBy=graphical-session.target
     #[test]
     fn writes_a_daemon_that_one_lock_holds() {
         let unit = Unit {
-            documentation: Some("https://github.com/NathanielInman/roundhouse".into()),
+            documentation: Some("https://github.com/Lamproom/roundhouse".into()),
             restart_note: Some(
                 "Back after a crash, and after an upgrade or `rh restart` retires the old\n\
                  daemon (exit 0)."
@@ -547,7 +547,7 @@ WantedBy=graphical-session.target
         let want = "\
 [Unit]
 Description=Roundhouse daemon: the machine behind the lamp in your bar
-Documentation=https://github.com/NathanielInman/roundhouse
+Documentation=https://github.com/Lamproom/roundhouse
 PartOf=graphical-session.target
 After=graphical-session.target
 
