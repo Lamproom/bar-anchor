@@ -288,7 +288,10 @@ the tag in `uses:` pins both.
 `tools/pre-push` is the hook every app runs: rustfmt, then clippy for each
 platform in `docs/assets/suite.toml` (`checked`, else `platforms`; all three
 without the file), the host natively and the rest with `--target`, under
-`lowprio` when it's there. Apps copy it verbatim and change it here:
+`lowprio` when it's there. `PREPUSH_WINE_TESTS=1` in an app's
+`.githooks/env` also runs its Windows tests under wine when wine is installed,
+since clippy compiles tests for Windows but never runs them. Apps copy it
+verbatim and change it here:
 
 ```sh
 cp ../bar-anchor/tools/pre-push .githooks/pre-push
