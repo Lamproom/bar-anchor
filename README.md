@@ -280,7 +280,7 @@ jobs:
           # packaging/render.py "$VERSION" ... as before, then:
           git config user.name "$GITHUB_ACTOR"
           git config user.email "$GITHUB_ACTOR_ID+$GITHUB_ACTOR@users.noreply.github.com"
-          git add Formula bucket packaging/aur
+          git add Formula bucket
           git commit -m "chore(release): update package manifests for $TAG" || exit 0
           git push origin main
 ```
