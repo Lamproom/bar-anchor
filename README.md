@@ -30,9 +30,14 @@ It's the shared crate behind the drawers of
 [Waybill](https://github.com/Lamproom/waybill),
 [Layover](https://github.com/Lamproom/layover),
 [Switchyard](https://github.com/Lamproom/switchyard),
-[Tender](https://github.com/Lamproom/tender) and
-[Daypress](https://github.com/Lamproom/daypress). Each one used to keep its own copy; by November 2026
-there were four versions of it. Building it with the `gtk` feature needs
+[Tender](https://github.com/Lamproom/tender),
+[Daypress](https://github.com/Lamproom/daypress),
+[Telegraph](https://github.com/Lamproom/telegraph),
+[Coupler](https://github.com/Lamproom/coupler),
+[Points](https://github.com/Lamproom/points),
+[Lineside](https://github.com/Lamproom/lineside) and
+[Concourse](https://github.com/Lamproom/concourse). The first ten each kept
+their own copy; by November 2026 there were four versions of it. Building it with the `gtk` feature needs
 Rust 1.92.
 
 ```toml
