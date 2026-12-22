@@ -1,0 +1,60 @@
+# Shared Linux x86_64 release builder for Lamproom Rust apps.
+#
+# Built against Ubuntu 24.04 (glibc 2.39) so release binaries stay compatible
+# with Ubuntu 24.04+, Debian 13, Fedora, and Arch, while building on FROSTYARCH
+# (which runs glibc 2.44).
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential \
+      pkg-config \
+      git \
+      curl \
+      ca-certificates \
+      libgtk-4-dev \
+      libgtk-4-bin \
+      libwayland-dev \
+      wayland-protocols \
+      meson \
+      ninja-build \
+      libpipewire-0.3-dev \
+      libspa-0.2-dev \
+      clang \
+      libclang-dev \
+      potrace \
+      fonts-liberation \
+      mesa-vulkan-drivers \
+      libvulkan1 \
+      7zip \
+    && rm -rf /var/lib/apt/lists/*
+
+# Ubuntu 24.04 does not package gtk4-layer-shell. Build v1.3.0 from the pinned
+# commit once into the image instead of on every release run.
+RUN set -eux; \
+    src=/tmp/gtk4-layer-shell; \
+    git init -q "$src"; \
+    cd "$src"; \
+    git fetch -q --depth 1 https://github.com/wmww/gtk4-layer-shell refs/tags/v1.3.0; \
+    git checkout -q FETCH_HEAD; \
+    test "$(git rev-parse HEAD)" = "1c963c51514581c41b9bdae08cdf69171265cdda"; \
+    meson setup build --prefix=/usr/local -Ddefault_library=both \
+      -Dintrospection=false -Dvapi=false -Dexamples=false -Ddocs=false -Dtests=false; \
+    ninja -C build; \
+    ninja -C build install; \
+    ldconfig; \
+    rm -rf "$src"
+
+ENV PKG_CONFIG_PATH=/usr/local/lib/x86_64-linux-gnu/pkgconfig:/usr/local/lib/pkgconfig
+ENV LD_LIBRARY_PATH=/usr/local/lib/x86_64-linux-gnu:/usr/local/lib
+ENV RUSTUP_HOME=/usr/local/rustup
+ENV CARGO_HOME=/usr/local/cargo
+ENV PATH=/usr/local/cargo/bin:$PATH
+
+RUN set -eux; \
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable; \
+    chmod -R a+rX /usr/local/rustup /usr/local/cargo; \
+    rustc --version; \
+    cargo --version

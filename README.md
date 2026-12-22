@@ -7,7 +7,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Lamproom/bar-anchor/actions/workflows/ci.yml"><img src="https://github.com/Lamproom/bar-anchor/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/Rust-crate-88c0d0" alt="Rust crate">
   <img src="https://img.shields.io/badge/Wayland-Hyprland%20%C2%B7%20sway%20%C2%B7%20niri-a3be8c" alt="Wayland: Hyprland, sway and niri">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-b48ead" alt="MIT license"></a>
@@ -174,129 +173,24 @@ setup::remove(&["tannoy.service"])?;            // for `setup --uninstall`
 not when a unit won't start (a drawer outside a graphical session can't);
 systemctl says why.
 
-## CI libraries
+## Local releases
 
-Ubuntu 24.04 doesn't package gtk4-layer-shell. The `gtk4-layer-shell` action
-builds it into `/usr/local`, after dropping apt mirrors that don't resolve
-(a dead Azure mirror once made this step take half an hour), and sets
-`PKG_CONFIG_PATH` and `LD_LIBRARY_PATH` for the rest of the job.
+All Lamproom Rust apps build and publish releases locally from a Linux workstation instead of running GitHub Actions CI or release workflows. Prebuilt archives ship for `x86_64-unknown-linux-gnu` (built in Ubuntu 24.04 Docker for glibc 2.39 compatibility), optional static `x86_64-unknown-linux-musl`, and optional `x86_64-pc-windows-msvc` (cross-compiled via `cargo-xwin`). macOS and `aarch64` Linux users compile from source.
 
-```yaml
-- uses: Lamproom/bar-anchor/.github/actions/gtk4-layer-shell@v0.4.1
-  with:
-    version: v1.3.0                 # the default; checked against its commit
-    packages: libgtk-4-bin          # more apt packages, if any
+- `tools/Dockerfile.linux` builds the shared `lamproom-builder:ubuntu-24.04` image with GTK 4, `gtk4-layer-shell` v1.3.0 (pinned commit `1c963c51514581c41b9bdae08cdf69171265cdda`), PipeWire, libclang, potrace, Vulkan drivers, and Rust stable.
+- `tools/release.sh` reads `release.toml` at an app's repo root, validates tags and optional `extra_version_checks`, runs `fmt`/`clippy`/`test`/`cargo deny` on a clean detached worktree, builds and smoke-tests the release archives, writes `SHA256SUMS`, pushes the tag and runs `gh release create`, executes any `post_release` command, updates `Lamproom/pkgbuilds`, and installs the new package locally.
+
+```sh
+~/Sites/bar-anchor/tools/release.sh [--dry-run] [--rebuild-image] [--skip-tests] [--no-pkgbuild] [--no-install] [vX.Y.Z]
 ```
-
-## Releases
-
-`.github/workflows/release.yml` is the release every app shares. An app's own
-`release.yml` calls it on a `v*` tag. It checks that the tag is the Cargo
-workspace version, builds each target (aarch64 Linux on GitHub's arm runner),
-packs `<name>-<target>.tar.gz` (`.zip` on Windows unless
-`windows-archive: tar.gz`) with the binaries, README.md, LICENSE and whatever
-`include` names, writes `SHA256SUMS` and runs `gh release create
---verify-tag`. Only that last job may write. A run that isn't on a tag builds
-the archives and publishes nothing.
-
-```yaml
-name: Release
-on:
-  push:
-    tags: ["v*"]
-permissions:
-  contents: read
-jobs:
-  release:
-    uses: Lamproom/bar-anchor/.github/workflows/release.yml@v0.4.1
-    permissions:
-      contents: write
-    with:
-      name: tannoy
-      bins: tannoy tannoy-board
-      build-args: -p tannoy -p tannoy-board
-      include: packaging/completions packaging/man packaging/systemd packaging/examples
-      test: true
-```
-
-Inputs, besides `name`, `bins` and `build-args`: `title` (the release's name;
-`name` capitalized by default), `linux-targets`, `macos-targets`,
-`windows-targets`, `macos-bins`/`windows-bins` and
-`macos-build-args`/`windows-build-args` when those platforms ship something
-else, `include` and `linux-include`, `package-script` (bash run before the
-archive is made, with `TARGET`, `OUT` and `DIST` set), `notes-file`
-(`docs/releases/{version}.md`; empty generates notes), `test` and
-`test-args`, `layer-shell`, `layer-shell-version`, `apt-packages`, `cache`
-and `windows-archive`. Outputs: `version` (`1.2.3`) and `tag` (`v1.2.3`).
-
-Tender writes its own notes:
-
-```yaml
-    with:
-      name: tender
-      bins: tender tender-board
-      notes-file: docs/releases/{version}.md
-      test: true
-```
-
-Switchyard ships a tray app on macOS and Windows, then commits its package
-manifests in a job of its own, as whoever pushed the tag:
-
-```yaml
-jobs:
-  release:
-    uses: Lamproom/bar-anchor/.github/workflows/release.yml@v0.4.1
-    permissions:
-      contents: write
-    with:
-      name: switchyard
-      bins: yard yard-board
-      build-args: -p yard -p yard-board
-      macos-targets: aarch64-apple-darwin x86_64-apple-darwin
-      macos-bins: yard yard-tray
-      macos-build-args: -p yard -p yard-tray
-      windows-targets: x86_64-pc-windows-msvc
-      windows-bins: yard yard-tray
-      windows-build-args: -p yard -p yard-tray
-  manifests:
-    needs: release
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          ref: main
-      # The archives and SHA256SUMS.
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: switchyard-*
-          path: artifacts
-          merge-multiple: true
-      - env:
-          VERSION: ${{ needs.release.outputs.version }}
-          TAG: ${{ needs.release.outputs.tag }}
-        run: |
-          # packaging/render.py "$VERSION" ... as before, then:
-          git config user.name "$GITHUB_ACTOR"
-          git config user.email "$GITHUB_ACTOR_ID+$GITHUB_ACTOR@users.noreply.github.com"
-          git add Formula bucket
-          git commit -m "chore(release): update package manifests for $TAG" || exit 0
-          git push origin main
-```
-
-The workflow fetches the `gtk4-layer-shell` action from its own commit, so
-the tag in `uses:` pins both.
 
 ## The pre-push hook
 
-`tools/pre-push` is the hook every app runs: rustfmt, then clippy for each
-platform in `docs/assets/suite.toml` (`checked`, else `platforms`; all three
-without the file), the host natively and the rest with `--target`, under
-`lowprio` when it's there. `PREPUSH_WINE_TESTS=1` in an app's
-`.githooks/env` also runs its Windows tests under wine when wine is installed,
-since clippy compiles tests for Windows but never runs them. Apps copy it
-verbatim and change it here:
+`tools/pre-push` is the hook every app runs verbatim as `.githooks/pre-push`. Since there is no GitHub Actions CI, it is the gate before every push:
+
+- On `v*` tag pushes, checks `Cargo.toml` and any `release.toml` `extra_version_checks` against the tagged commit.
+- Skips build and test steps on docs/artwork-only pushes.
+- Runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` for each claimed platform (`PREPUSH_PLATFORMS` in `.githooks/env`, else `checked`/`platforms` in `docs/assets/suite.toml`, else all three), `cargo test --workspace --locked` on the host, optional Windows tests under `wine` (`PREPUSH_WINE_TESTS=1`), and `cargo deny check bans licenses sources` when `deny.toml` and `cargo-deny` are present.
 
 ```sh
 cp ../bar-anchor/tools/pre-push .githooks/pre-push

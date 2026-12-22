@@ -9,8 +9,10 @@ Go.
 
 - Before a commit: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`
   and `cargo test --locked`, both again with `--features gtk` (Linux), and
-  `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked`. CI runs them
-  `--locked`, so a version bump commits `Cargo.lock` too.
+  `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked`. There is no GitHub
+  Actions CI; `.githooks/pre-push` runs these checks on push, and
+  `tools/release.sh` builds local releases for apps using `release.toml`.
+  Always build `--locked`, so a version bump commits `Cargo.lock` too.
 - Tests use fake compositors on sockets in a scratch folder. Never point one
   at the running session.
 - A change that apps should pick up gets a tag: patch for fixes, minor when

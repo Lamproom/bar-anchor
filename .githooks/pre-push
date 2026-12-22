@@ -1,39 +1,82 @@
 #!/usr/bin/env bash
-# Before a push: clippy for every platform this repo claims (`platforms` in
-# docs/assets/suite.toml; all three when there is none), so a Windows or
-# macOS break shows up here instead of in CI. Linux is built by the normal
-# checks. Turned on per clone with `git config core.hooksPath .githooks`.
-# Needs `rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin` and,
-# for crates with C code, mingw-w64-gcc.
+# Pre-push gate for bar-anchor itself (no GitHub Actions CI).
+# Checks rustfmt, default and --features gtk clippy/tests, cross-target clippy
+# for Windows and macOS, and rustdoc. Skips build/test on docs-only pushes.
+# Turned on per clone with `git config core.hooksPath .githooks`.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-# CI checks formatting first; it is the cheapest thing to catch here.
-echo "pre-push: cargo fmt --check" >&2
-if ! cargo fmt --all -- --check >/dev/null; then
-  echo "error: the code is not formatted; run cargo fmt --all and commit" >&2
+
+zero=0000000000000000000000000000000000000000
+need_checks=1
+
+if [[ ! -t 0 ]]; then
+  mapfile -t refs
+  if (( ${#refs[@]} > 0 )); then
+    code_changed=0
+    for line in "${refs[@]}"; do
+      [[ -n $line ]] || continue
+      read -r _local_ref local_sha remote_ref remote_sha <<<"$line"
+      [[ $local_sha == "$zero" ]] && continue
+      if [[ $remote_ref == refs/tags/v* ]]; then
+        tag="${remote_ref#refs/tags/}"
+        ver="${tag#v}"
+        cv="$(git show "$local_sha:Cargo.toml" | python3 -c 'import sys, tomllib; c=tomllib.loads(sys.stdin.read()); print(c.get("package", {}).get("version", ""))')"
+        if [[ $cv != "$ver" ]]; then
+          echo "error: tag $tag does not match Cargo.toml version $cv" >&2
+          exit 1
+        fi
+      fi
+      if [[ $remote_sha == "$zero" ]]; then
+        files="$(git ls-tree -r --name-only "$local_sha")"
+      else
+        files="$(git diff --name-only "$remote_sha" "$local_sha")"
+      fi
+      if [[ -n $files ]] && grep -qvE '(\.md$|^docs/|^Pictures/|^artwork/|^LICENSE$|^AGENTS\.md$)' <<<"$files"; then
+        code_changed=1
+      fi
+    done
+    if (( code_changed == 0 )); then
+      echo "pre-push: docs only, skipping build" >&2
+      need_checks=0
+    fi
+  fi
+fi
+
+(( need_checks == 1 )) || exit 0
+
+run=()
+if command -v lowprio >/dev/null 2>&1; then
+  run=(env LOWPRIO_HERE=1 lowprio)
+fi
+
+echo "pre-push: rustfmt" >&2
+if ! cargo fmt --all -- --check; then
+  echo "error: code is not formatted; run cargo fmt --all and commit" >&2
   exit 1
 fi
-suite=docs/assets/suite.toml
-if [[ -f $suite ]]; then
-  platforms="$(python3 -c 'import sys, tomllib; print(" ".join(tomllib.load(open(sys.argv[1], "rb")).get("platforms", [])))' "$suite")"
-else
-  platforms="linux windows macos"
+
+echo "pre-push: clippy (default)" >&2
+${run[@]+"${run[@]}"} cargo clippy --all-targets --locked -- -D warnings
+
+echo "pre-push: test (default)" >&2
+${run[@]+"${run[@]}"} cargo test --locked
+
+if [[ "$(uname -s)" == Linux ]]; then
+  echo "pre-push: clippy (gtk)" >&2
+  ${run[@]+"${run[@]}"} cargo clippy --all-targets --features gtk --locked -- -D warnings
+
+  echo "pre-push: test (gtk)" >&2
+  ${run[@]+"${run[@]}"} cargo test --features gtk --locked
 fi
-run=()
-command -v lowprio >/dev/null && run=(lowprio)
-for p in $platforms; do
-  case $p in
-    windows) target=x86_64-pc-windows-gnu ;;
-    macos) target=aarch64-apple-darwin ;;
-    *) continue ;;
-  esac
-  if ! rustup target list --installed | grep -qx "$target"; then
-    echo "pre-push: skipped $p; run rustup target add $target to check it" >&2
-    continue
-  fi
-  echo "pre-push: clippy for $p ($target)" >&2
-  if ! ${run[@]+"${run[@]}"} cargo clippy --workspace --all-targets --locked --target "$target" -- -D warnings; then
-    echo "error: the $p build is broken; fix it before pushing" >&2
-    exit 1
+
+for target in x86_64-pc-windows-gnu aarch64-apple-darwin; do
+  if rustup target list --installed | grep -qx "$target"; then
+    echo "pre-push: clippy ($target)" >&2
+    ${run[@]+"${run[@]}"} cargo clippy --all-targets --locked --target "$target" -- -D warnings
+  else
+    echo "pre-push: skipped $target; run rustup target add $target to check it" >&2
   fi
 done
+
+echo "pre-push: rustdoc" >&2
+RUSTDOCFLAGS="-D warnings" ${run[@]+"${run[@]}"} cargo doc --no-deps --locked
