@@ -401,7 +401,7 @@ if (( ${#WINDOWS_BINS[@]} > 0 )); then
         case "$b" in
           *-tray|*-board|*-bar|*-dialog) ;;
           *)
-            out="$(WINEDEBUG=-all wine "$dist/${b}.exe" --version 2>&1 | tr -d '\r' | head -n 1)"
+            out="$(WINEDEBUG=-all wine "$dist/${b}.exe" --version 2>/dev/null | tr -d '\r' | head -n 1)"
             echo "  smoke (wine): ${b}.exe --version -> $out"
             if [[ " $out " != *" $VERSION "* ]]; then
               echo "error: windows ${b}.exe reported '$out', expected version $VERSION" >&2
