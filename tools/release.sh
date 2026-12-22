@@ -98,6 +98,7 @@ if windows_archive not in ("zip", "tar.gz"):
     sys.exit(f"error: windows_archive must be 'zip' or 'tar.gz', got {windows_archive!r}")
 musl_bins = cfg.get("musl_bins", [])
 musl_build_args = cfg.get("musl_build_args", build_args)
+test_args = cfg.get("test_args", [])
 include = cfg.get("include", [])
 linux_include = cfg.get("linux_include", [])
 package_script = cfg.get("package_script", "")
@@ -134,6 +135,7 @@ emit_arr("WINDOWS_BINS", windows_bins)
 emit_arr("WINDOWS_BUILD_ARGS", windows_build_args)
 emit_arr("MUSL_BINS", musl_bins)
 emit_arr("MUSL_BUILD_ARGS", musl_build_args)
+emit_arr("TEST_ARGS", test_args)
 emit_arr("INCLUDE", include)
 emit_arr("LINUX_INCLUDE", linux_include)
 PY
@@ -250,7 +252,7 @@ if (( ! skip_tests )); then
     cd "$SRC_DIR"
     cargo fmt --all -- --check
     run_heavy cargo clippy --workspace --all-targets --locked -- -D warnings
-    run_heavy cargo test --workspace --locked
+    run_heavy cargo test --workspace --locked "${TEST_ARGS[@]}"
     if [[ -f deny.toml ]] && command -v cargo-deny >/dev/null 2>&1; then
       run_heavy cargo deny check bans licenses sources
     fi

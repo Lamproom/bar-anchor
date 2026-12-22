@@ -17,6 +17,7 @@
 #   PREPUSH_PLATFORMS="linux"   override docs/assets/suite.toml platforms
 #   PREPUSH_WINE_TESTS=1        also run Windows tests under wine
 #   PREPUSH_SKIP_TESTS=1        skip host cargo test
+#   PREPUSH_TEST_ARGS="..."     extra args passed to host cargo test
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 if [[ -f .githooks/env ]]; then
@@ -135,8 +136,10 @@ for p in $platforms; do
     exit 1
   fi
   if [[ $p == "$host" && ${PREPUSH_SKIP_TESTS:-} != 1 ]]; then
+    extra_test_args=()
+    [[ -z ${PREPUSH_TEST_ARGS:-} ]] || read -r -a extra_test_args <<<"$PREPUSH_TEST_ARGS"
     echo "pre-push: tests for $p (host)" >&2
-    if ! ${run[@]+"${run[@]}"} cargo test --workspace --locked; then
+    if ! ${run[@]+"${run[@]}"} cargo test --workspace --locked ${extra_test_args[@]+"${extra_test_args[@]}"}; then
       echo "error: the $p tests fail; fix them before pushing" >&2
       exit 1
     fi
