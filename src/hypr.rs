@@ -207,16 +207,23 @@ pub fn compute_anchor(
     let layers: BTreeMap<String, MonitorLayers> =
         serde_json::from_str(layers_json).unwrap_or_default();
     let bar = layers.get(&mon.name).and_then(|ml| {
-        ml.levels
-            .values()
-            .flatten()
-            .filter(|l| l.namespace == bar_namespace)
-            // The first of equals, so no cursor means the first bar.
-            .min_by(|a, b| {
-                let d = |l: &Layer| cursor.as_ref().map_or(0.0, |c| l.distance(c.x, c.y));
-                d(a).total_cmp(&d(b))
-            })
-            .cloned()
+        let find = |ns: &str| {
+            ml.levels
+                .values()
+                .flatten()
+                .filter(|l| l.namespace == ns)
+                // The first of equals, so no cursor means the first bar.
+                .min_by(|a, b| {
+                    let d = |l: &Layer| cursor.as_ref().map_or(0.0, |c| l.distance(c.x, c.y));
+                    d(a).total_cmp(&d(b))
+                })
+                .cloned()
+        };
+        find(bar_namespace).or_else(|| {
+            (bar_namespace == "waybar")
+                .then(|| find(crate::handoff::GANTRY_BAR))
+                .flatten()
+        })
     });
     let mut inset = 0.0;
     let edge = match bar {

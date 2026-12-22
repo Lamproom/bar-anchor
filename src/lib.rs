@@ -27,6 +27,7 @@ pub mod control;
 pub mod drawer;
 #[cfg(unix)]
 pub mod drawers;
+pub mod handoff;
 pub mod hypr;
 #[cfg(unix)]
 mod ipc;
@@ -205,6 +206,9 @@ fn order(ours: Option<&str>, found: [(&'static str, Found); 3]) -> Vec<Candidate
 /// bar's config sets another), not the drawer's: Hyprland's layers are
 /// searched for it to learn which edge the bar is on.
 pub fn anchor(bar_namespace: &str, hint: BarHint, center: bool) -> Option<Anchor> {
+    if !center && let Some(a) = handoff::read_click(false) {
+        return Some(a);
+    }
     let all = candidates();
     let here = all.iter().any(|c| !c.elsewhere && c.answers());
     all.iter()

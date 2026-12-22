@@ -217,7 +217,8 @@ impl Outside {
             // Without the layers a press on the panel looks like one outside.
             Msg::Press(_, None) => {}
             Msg::Press(p, Some(layers)) => {
-                let bar = self.bar.borrow().clone();
+                let configured = self.bar.borrow().clone();
+                let bar = crate::handoff::active_bar_namespace(&configured);
                 let seen = Seen {
                     layers: &layers,
                     name: &self.name,
@@ -324,7 +325,7 @@ impl Seen<'_> {
         let mut bars = self
             .layers
             .iter()
-            .filter(|(_, l)| l.namespace == self.bar)
+            .filter(|(_, l)| crate::handoff::matches_bar_namespace(&l.namespace, self.bar))
             .peekable();
         if bars.peek().is_some() {
             return bars.any(|(_, l)| l.contains(p.x, p.y));
@@ -435,6 +436,18 @@ mod tests {
         let s = screen();
         assert_eq!(at(&s, false, 1500.0, 980.0), BAR);
         assert_eq!(at(&s, false, 500.0, 980.0), BAR);
+        assert_eq!(at(&s, false, 1700.0, 50.0), OUT, "a notification");
+    }
+
+    #[test]
+    fn gantry_surface_counts_as_the_bar() {
+        let mut s = screen();
+        for (_, l) in &mut s {
+            if l.namespace == "waybar" {
+                l.namespace = "gantry".into();
+            }
+        }
+        assert_eq!(at(&s, false, 1500.0, 980.0), BAR);
         assert_eq!(at(&s, false, 1700.0, 50.0), OUT, "a notification");
     }
 
