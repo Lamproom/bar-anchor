@@ -202,7 +202,7 @@ fi
 created_tag=0
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1; then
   REF="$TAG"
-elif git ls-remote --tags origin "refs/tags/$TAG" | grep -q .; then
+elif [[ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]]; then
   git fetch origin "refs/tags/$TAG:refs/tags/$TAG"
   REF="$TAG"
 elif (( dry_run )); then
@@ -228,7 +228,7 @@ cleanup() {
   fi
   if (( rc != 0 && created_tag == 1 )); then
     # Remove the local tag only if it was never pushed.
-    if ! git -C "$REPO_ROOT" ls-remote --tags origin "refs/tags/$TAG" | grep -q .; then
+    if [[ -z "$(git -C "$REPO_ROOT" ls-remote --tags origin "refs/tags/$TAG")" ]]; then
       git -C "$REPO_ROOT" tag -d "$TAG" >/dev/null 2>&1 || true
     fi
   fi
@@ -322,9 +322,10 @@ run_heavy docker run --rm \
     fi
     # Smoke-test every binary inside the container.
     for b in $BINS; do
-      if ldd "$DIST/$b" 2>&1 | grep -q "not found"; then
+      ldd_out="$(ldd "$DIST/$b" 2>&1 || true)"
+      if grep -Fq "not found" <<<"$ldd_out"; then
         echo "error: $b has missing shared libraries:" >&2
-        ldd "$DIST/$b" >&2
+        printf '%s\n' "$ldd_out" >&2
         exit 1
       fi
       case "$b" in

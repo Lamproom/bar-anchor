@@ -125,7 +125,7 @@ for p in $platforms; do
   elif [[ $p == linux ]]; then
     # Cross-checking Linux needs its C libraries.
     continue
-  elif ! rustup target list --installed | grep -qx "$target"; then
+  elif ! grep -qx "$target" <<<"$(rustup target list --installed)"; then
     echo "pre-push: skipped $p; run rustup target add $target to check it" >&2
     continue
   fi
