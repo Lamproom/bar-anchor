@@ -272,9 +272,12 @@ mkdir -p "$CARGO_CACHE" "$TARGET_CACHE"
 # 1) Build Linux x86_64-unknown-linux-gnu inside Ubuntu 24.04 Docker image.
 echo "==> Building Linux x86_64-unknown-linux-gnu in $IMAGE"
 CONTAINER_BINS="${BINS[*]}"
-CONTAINER_BUILD_ARGS="$(printf '%q ' "${BUILD_ARGS[@]}")"
-CONTAINER_INCLUDE="$(printf '%q ' "${INCLUDE[@]}")"
-CONTAINER_LINUX_INCLUDE="$(printf '%q ' "${LINUX_INCLUDE[@]}")"
+CONTAINER_BUILD_ARGS=""
+(( ${#BUILD_ARGS[@]} > 0 )) && CONTAINER_BUILD_ARGS="$(printf '%q ' "${BUILD_ARGS[@]}")"
+CONTAINER_INCLUDE=""
+(( ${#INCLUDE[@]} > 0 )) && CONTAINER_INCLUDE="$(printf '%q ' "${INCLUDE[@]}")"
+CONTAINER_LINUX_INCLUDE=""
+(( ${#LINUX_INCLUDE[@]} > 0 )) && CONTAINER_LINUX_INCLUDE="$(printf '%q ' "${LINUX_INCLUDE[@]}")"
 
 run_heavy docker run --rm \
   --user "$(id -u):$(id -g)" \
