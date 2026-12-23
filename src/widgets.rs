@@ -783,10 +783,15 @@ impl Footer {
         clear(row);
         for (i, (k, what)) in hints.iter().enumerate() {
             if i > 0 {
-                row.append(&label(" \u{b7} ", &["sep"]));
+                let sep = label(" \u{b7} ", &["sep"]);
+                sep.set_valign(gtk::Align::Center);
+                row.append(&sep);
             }
-            row.append(&label(k, &["key"]));
+            let key = label(k, &["key"]);
+            key.set_valign(gtk::Align::Center);
+            row.append(&key);
             let w = label(&format!(" {what}"), &[]);
+            w.set_valign(gtk::Align::Center);
             w.set_ellipsize(gtk::pango::EllipsizeMode::End);
             row.append(&w);
         }
@@ -1254,15 +1259,33 @@ mod tests {
             return;
         }
 
-        // The stylesheet these classes rely on parses.
+        // The stylesheet these classes rely on parses, including scaled and
+        // light-theme overrides.
         let errors = Rc::new(RefCell::new(vec![]));
         let provider = gtk::CssProvider::new();
         let e = errors.clone();
         provider.connect_parsing_error(move |_, section, err| {
             e.borrow_mut().push(format!("{section}: {err}"));
         });
-        provider.load_from_string(&crate::look::base_css());
-        assert!(errors.borrow().is_empty(), "{:?}", errors.borrow());
+        let comfort = crate::config::Config {
+            scale: crate::config::Scale::Comfort,
+            panel_alpha: 0.96,
+            ..crate::config::Config::default()
+        };
+        let large = crate::config::Config {
+            scale: crate::config::Scale::Large,
+            panel_alpha: 1.0,
+            ..crate::config::Config::default()
+        };
+        for css in [
+            crate::look::base_css(),
+            crate::look::base_css_for(&comfort),
+            crate::look::base_css_for(&large),
+            crate::palette::Palette::for_theme(crate::palette::ThemeId::Paper).override_css(),
+        ] {
+            provider.load_from_string(&css);
+            assert!(errors.borrow().is_empty(), "{:?}", errors.borrow());
+        }
 
         // Tabs.
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]

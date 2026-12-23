@@ -26,16 +26,30 @@ pub fn base_css() -> String {
     crate::palette::css_tokens() + BASE_CSS
 }
 
-/// Where overrides for every drawer live.
-pub fn shared_style_file() -> Option<PathBuf> {
-    config_dir().map(|d| d.join("bar-anchor").join("style.css"))
+/// Tokens, the base stylesheet, and the suite drawer config overrides (`scale`,
+/// `panel_alpha`).
+pub fn base_css_for(cfg: &crate::config::Config) -> String {
+    base_css() + &cfg.override_css()
 }
 
-fn config_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+pub(crate) fn sync_scale_classes(window: &impl IsA<gtk::Window>, scale: crate::config::Scale) {
+    let window: &gtk::Window = window.as_ref();
+    let f = scale.factor();
+    if f >= 1.10 {
+        window.add_css_class("scale-comfort");
+    } else {
+        window.remove_css_class("scale-comfort");
+    }
+    if f >= 1.22 {
+        window.add_css_class("scale-large");
+    } else {
+        window.remove_css_class("scale-large");
+    }
+}
+
+/// Where overrides for every drawer live.
+pub fn shared_style_file() -> Option<PathBuf> {
+    crate::config::config_dir().map(|d| d.join("bar-anchor").join("style.css"))
 }
 
 /// Styles the drawer: marks `window` as a drawer (`window.drawer` and
@@ -59,7 +73,15 @@ pub fn install(
         p.load_from_string(css);
         gtk::style_context_add_provider_for_display(&display, &p, priority);
     };
-    add(&base_css(), gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    let cfg = crate::config::Config::load();
+    sync_scale_classes(window, cfg.scale);
+    let base_provider = gtk::CssProvider::new();
+    base_provider.load_from_string(&base_css_for(&cfg));
+    gtk::style_context_add_provider_for_display(
+        &display,
+        &base_provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
     if !app_css.is_empty() {
         add(app_css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
     }
@@ -67,6 +89,12 @@ pub fn install(
     // so switching themes never touches ~/.config/bar-anchor/style.css.
     let mut watched_files: Vec<PathBuf> = vec![];
     let mut overrides: Vec<(gtk::CssProvider, PathBuf)> = vec![];
+    if let Some(cfg_path) = crate::config::config_path() {
+        if let Some(parent) = cfg_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        watched_files.push(cfg_path);
+    }
     if let Some(theme_css) = crate::palette::theme_css_path() {
         if let Some(parent) = theme_css.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -99,7 +127,13 @@ pub fn install(
         watched_files.push(f.clone());
         overrides.push((p, f.clone()));
     }
+    let win = window.downgrade();
     let monitors = crate::boot::watch_files(watched_files, move || {
+        let cfg = crate::config::Config::load();
+        base_provider.load_from_string(&base_css_for(&cfg));
+        if let Some(w) = win.upgrade() {
+            sync_scale_classes(&w, cfg.scale);
+        }
         for (p, f) in &overrides {
             load_override(p, f);
         }
@@ -239,5 +273,21 @@ mod tests {
     fn overrides_live_under_config() {
         let f = shared_style_file().unwrap();
         assert!(f.ends_with("bar-anchor/style.css"));
+    }
+
+    #[test]
+    fn scaled_base_uses_only_defined_tokens() {
+        let cfg = crate::config::Config {
+            scale: crate::config::Scale::Comfort,
+            panel_alpha: 0.96,
+            ..crate::config::Config::default()
+        };
+        let css = base_css_for(&cfg);
+        let defined: Vec<&str> = crate::palette::TOKENS.iter().map(|(n, _)| *n).collect();
+        for word in css.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '@')) {
+            if let Some(name) = word.strip_prefix("@ba_") {
+                assert!(defined.contains(&name), "@ba_{name} is not a palette token");
+            }
+        }
     }
 }

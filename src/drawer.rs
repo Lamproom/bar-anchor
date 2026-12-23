@@ -37,6 +37,26 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
+/// Backdrop scrim policy for one drawer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Scrim {
+    /// Follow `~/.config/bar-anchor/config.toml` (`scrim = "off" | "subtle" | "strong"`).
+    #[default]
+    Auto,
+    Off,
+    Subtle,
+    Strong,
+}
+
+fn resolve_scrim(opt: Scrim, suite: crate::config::ScrimMode) -> crate::config::ScrimMode {
+    match opt {
+        Scrim::Auto => suite,
+        Scrim::Off => crate::config::ScrimMode::Off,
+        Scrim::Subtle => crate::config::ScrimMode::Subtle,
+        Scrim::Strong => crate::config::ScrimMode::Strong,
+    }
+}
+
 /// How a drawer is built.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -57,6 +77,8 @@ pub struct Options {
     pub width: f64,
     pub max_height: f64,
     pub gap: f64,
+    /// Backdrop scrim behind the panel when open on a layer surface.
+    pub scrim: Scrim,
 }
 
 impl Options {
@@ -70,6 +92,7 @@ impl Options {
             width: 420.0,
             max_height: 0.8,
             gap: 8.0,
+            scrim: Scrim::Auto,
         }
     }
 }
@@ -193,6 +216,12 @@ pub struct Drawer {
     stage: Stage,
     spring: Spring,
     options: Options,
+    base_width: Cell<f64>,
+    max_height: Cell<f64>,
+    gap: Cell<f64>,
+    scrim: Cell<Scrim>,
+    config: RefCell<crate::config::Config>,
+    _config_watch: RefCell<Vec<gtk::gio::FileMonitor>>,
     open: Cell<bool>,
     on_close: Hook<Close>,
     on_hidden: Hook<()>,
@@ -209,6 +238,8 @@ impl Drawer {
         panel: &impl IsA<gtk::Widget>,
         options: Options,
     ) -> Rc<Drawer> {
+        let cfg = crate::config::Config::load();
+        let eff_w = cfg.effective_width(options.width);
         let window = gtk::ApplicationWindow::new(app);
         window.set_decorated(false);
         window.set_title(Some(options.title));
@@ -221,24 +252,47 @@ impl Drawer {
             }
             window.set_exclusive_zone(0);
         } else {
-            window.set_default_size(options.plain_size.0, options.plain_size.1);
+            let plain_w = options.plain_size.0.max(eff_w.ceil() as i32 + 48);
+            window.set_default_size(plain_w, options.plain_size.1);
         }
         let spring = Spring::new(panel, Motion::PANEL);
-        let stage = Stage::new(&spring, options.width, options.max_height, options.gap);
+        let stage = Stage::new(&spring, eff_w, options.max_height, options.gap);
         window.set_child(Some(&stage));
         let outside = options.layer.then(|| Outside::new(&window, options.name));
+        let base_width = Cell::new(options.width);
+        let max_height = Cell::new(options.max_height);
+        let gap = Cell::new(options.gap);
+        let scrim = Cell::new(options.scrim);
         let d = Rc::new(Drawer {
             window,
             outside,
             stage,
             spring,
             options,
+            base_width,
+            max_height,
+            gap,
+            scrim,
+            config: RefCell::new(cfg),
+            _config_watch: RefCell::new(vec![]),
             open: Cell::new(false),
             on_close: RefCell::new(vec![]),
             on_hidden: RefCell::new(vec![]),
             tickers: RefCell::new(vec![]),
             presence: RefCell::new(None),
         });
+        if let Some(cfg_path) = crate::config::config_path() {
+            if let Some(parent) = cfg_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let w = Rc::downgrade(&d);
+            let monitors = crate::boot::watch_files(vec![cfg_path], move || {
+                if let Some(d) = w.upgrade() {
+                    d.reload_config();
+                }
+            });
+            *d._config_watch.borrow_mut() = monitors;
+        }
         let w = Rc::downgrade(&d);
         d.stage.connect_outside(move || {
             if let Some(d) = w.upgrade() {
@@ -291,8 +345,53 @@ impl Drawer {
     }
 
     /// Changes the panel's width, height share and gap (a config reload).
+    /// Applies suite-wide auto-width scaling to `width`.
     pub fn set_geometry(&self, width: f64, max_height: f64, gap: f64) {
-        self.stage.set_geometry(width, max_height, gap);
+        self.base_width.set(width);
+        self.max_height.set(max_height);
+        self.gap.set(gap);
+        let eff_w = self.config.borrow().effective_width(width);
+        self.stage.set_geometry(eff_w, max_height, gap);
+    }
+
+    /// Overrides the drawer's backdrop scrim policy at runtime.
+    pub fn set_scrim(&self, scrim: Scrim) {
+        self.scrim.set(scrim);
+        self.sync_scrim(self.open.get());
+    }
+
+    /// The panel width currently handed to [`Stage`] after suite auto-width scaling.
+    pub fn effective_width(&self) -> f64 {
+        self.config.borrow().effective_width(self.base_width.get())
+    }
+
+    fn reload_config(&self) {
+        let cfg = crate::config::Config::load();
+        let eff_w = cfg.effective_width(self.base_width.get());
+        let scale = cfg.scale;
+        *self.config.borrow_mut() = cfg;
+        self.stage
+            .set_geometry(eff_w, self.max_height.get(), self.gap.get());
+        self.sync_scrim(self.open.get());
+        crate::look::sync_scale_classes(&self.window, scale);
+    }
+
+    fn sync_scrim(&self, open: bool) {
+        self.window.remove_css_class("scrim");
+        self.window.remove_css_class("scrim-strong");
+        if !open || !self.options.layer {
+            return;
+        }
+        match resolve_scrim(self.scrim.get(), self.config.borrow().scrim) {
+            crate::config::ScrimMode::Off => {}
+            crate::config::ScrimMode::Subtle => {
+                self.window.add_css_class("scrim");
+            }
+            crate::config::ScrimMode::Strong => {
+                self.window.add_css_class("scrim");
+                self.window.add_css_class("scrim-strong");
+            }
+        }
     }
 
     /// Who hears whether the drawer is open.
@@ -330,6 +429,7 @@ impl Drawer {
             Opening::Again
         };
         render(opening);
+        self.sync_scrim(true);
         self.window.set_visible(true);
         self.window.present();
         // GTK focuses the first focusable widget on map; keys belong to the
@@ -373,6 +473,7 @@ impl Drawer {
         if !self.open.replace(false) {
             return false;
         }
+        self.sync_scrim(false);
         if let Some(o) = &self.outside {
             o.closing();
         }
@@ -534,5 +635,28 @@ mod tests {
             .collect();
         assert_eq!(got, vec![true, true, false]);
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn scrim_resolution_respects_auto_and_overrides() {
+        use crate::config::ScrimMode;
+        assert_eq!(resolve_scrim(Scrim::Auto, ScrimMode::Off), ScrimMode::Off);
+        assert_eq!(
+            resolve_scrim(Scrim::Auto, ScrimMode::Subtle),
+            ScrimMode::Subtle
+        );
+        assert_eq!(
+            resolve_scrim(Scrim::Auto, ScrimMode::Strong),
+            ScrimMode::Strong
+        );
+        assert_eq!(resolve_scrim(Scrim::Off, ScrimMode::Strong), ScrimMode::Off);
+        assert_eq!(
+            resolve_scrim(Scrim::Subtle, ScrimMode::Off),
+            ScrimMode::Subtle
+        );
+        assert_eq!(
+            resolve_scrim(Scrim::Strong, ScrimMode::Off),
+            ScrimMode::Strong
+        );
     }
 }

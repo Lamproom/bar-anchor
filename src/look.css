@@ -9,17 +9,20 @@ window.drawer {
   color: @ba_fg;
   font-family: monospace;
   font-size: 13px;
+  transition: background-color 140ms ease;
 }
+window.drawer.scrim { background: rgba(10, 12, 16, 0.26); }
+window.drawer.scrim.scrim-strong { background: rgba(10, 12, 16, 0.48); }
 /* Every child on the drawer's font, whatever the GTK theme says. */
 window.drawer * { font-family: inherit; }
 window.drawer list, window.drawer row { color: @ba_fg; }
 window.drawer tooltip { background: @ba_menu; color: @ba_fg; border: 1px solid @ba_border; }
 
 .panel {
-  background: @ba_panel;
+  background: @ba_menu;
   border: 1px solid @ba_border;
   border-radius: 16px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(0, 0, 0, 0.35);
   padding: 12px 12px 0 12px;
 }
 
@@ -36,31 +39,41 @@ window.drawer tooltip { background: @ba_menu; color: @ba_fg; border: 1px solid @
 /* ---- tabs ---- */
 .tabs button {
   background: transparent;
-  border: none;
+  border: 1px solid transparent;
   box-shadow: none;
   color: @ba_dim;
   padding: 4px 10px;
   border-radius: 8px;
   min-height: 0;
-  transition: background-color 200ms, color 200ms;
+  transition: background-color 140ms, border-color 140ms, color 140ms;
 }
-.tabs button:hover { color: @ba_fg; }
-.tabs button.active { background: @ba_tile_hover; color: @ba_fg; }
-.tabs button .count { color: @ba_dim; margin-left: 5px; }
+.tabs button:hover { color: @ba_fg; background: alpha(@ba_fg, 0.05); }
+.tabs button.active {
+  background: alpha(@ba_accent, 0.12);
+  border-color: alpha(@ba_accent, 0.40);
+  color: @ba_bright;
+  font-weight: bold;
+}
+.tabs button .count { color: @ba_dim; margin-left: 5px; font-weight: normal; }
 .tabs button .alert { color: @ba_stop; margin-left: 5px; font-weight: bold; }
 
 entry.search, window.drawer entry {
-  background: transparent;
+  background: @ba_well;
   border: 1px solid @ba_border;
-  border-radius: 8px;
-  color: @ba_fg;
-  min-height: 26px;
-  padding: 0 8px;
+  border-radius: 9px;
+  color: @ba_bright;
+  min-height: 30px;
+  padding: 0 10px;
   box-shadow: none;
   outline: none;
+  caret-color: @ba_accent;
+  transition: border-color 140ms, box-shadow 140ms;
 }
 window.drawer entry text placeholder { color: @ba_dim; opacity: 1; }
-window.drawer entry:focus-within { border-color: @ba_accent; }
+window.drawer entry:focus-within {
+  border-color: @ba_accent;
+  box-shadow: 0 0 0 2px alpha(@ba_accent, 0.20);
+}
 
 /* ---- tiles and rows ---- */
 .tile {
@@ -80,10 +93,32 @@ window.drawer entry:focus-within { border-color: @ba_accent; }
 .tile .sub { color: @ba_dim; font-size: 11px; }
 .tile .status { font-size: 11.5px; color: @ba_dim; }
 /* Last, so the selection shows on a tile in any state. */
-.tile.selected { border-color: @ba_accent; box-shadow: 0 0 0 1px @ba_accent; }
+.tile.selected {
+  background: mix(@ba_tile, @ba_accent, 0.08);
+  border-color: @ba_accent;
+  box-shadow: 0 0 0 1px @ba_accent;
+}
+.tile.selected .name { color: @ba_bright; }
 
-.row { padding: 6px 8px; border-radius: 8px; transition: background-color 150ms; }
-.row:hover, .row.selected { background: @ba_tile; }
+.row {
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  transition: background-color 140ms, border-color 140ms;
+}
+.row:hover {
+  background: alpha(@ba_fg, 0.06);
+  border-color: alpha(@ba_fg, 0.12);
+}
+.row.selected {
+  background: alpha(@ba_accent, 0.12);
+  border-color: alpha(@ba_accent, 0.58);
+  box-shadow: inset 3px 0 0 @ba_accent;
+}
+.row.selected:hover {
+  background: alpha(@ba_accent, 0.12);
+  border-color: alpha(@ba_accent, 0.78);
+}
 
 .well {
   background: @ba_well;
@@ -97,7 +132,9 @@ window.drawer entry:focus-within { border-color: @ba_accent; }
   color: @ba_bright;
   font-weight: bold;
   font-size: 10.5px;
-  border-radius: 4px;
+  border: 1px solid alpha(@ba_fg, 0.16);
+  border-bottom-width: 2px;
+  border-radius: 5px;
   padding: 0 5px;
 }
 .badge {
@@ -146,11 +183,21 @@ window.drawer entry:focus-within { border-color: @ba_accent; }
 /* ---- footer ---- */
 .footer {
   border-top: 1px solid @ba_border;
-  padding: 7px 4px 9px 4px;
+  padding: 8px 4px 10px 4px;
   font-size: 11px;
   color: @ba_dim;
 }
-.footer .key { color: @ba_fg; }
+.footer .key {
+  color: @ba_bright;
+  background: @ba_tile;
+  border: 1px solid @ba_border;
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 0 5px;
+  margin-right: 2px;
+  font-size: 10.5px;
+  font-weight: bold;
+}
 .toast { color: @ba_fg; }
 .toast.error { color: @ba_stop; }
 
@@ -165,16 +212,20 @@ window.drawer entry:focus-within { border-color: @ba_accent; }
 .menu .title { padding: 2px 8px 6px 8px; }
 .menu list { background: transparent; }
 .menu row { border-radius: 7px; padding: 4px 8px; background: transparent; }
-.menu row:selected, .menu row:hover { background: @ba_tile_hover; color: @ba_fg; }
-.menu row:selected label { color: @ba_fg; }
+.menu row:hover { background: alpha(@ba_fg, 0.06); color: @ba_fg; }
+.menu row:selected { background: alpha(@ba_accent, 0.16); color: @ba_bright; }
+.menu row:selected label { color: @ba_bright; }
 .menu row:selected label.dim { color: @ba_dim; }
 .menu row:selected label.stop { color: @ba_stop; }
 .menu .key {
-  color: @ba_dim;
+  color: @ba_bright;
+  background: @ba_tile;
   border: 1px solid @ba_border;
-  border-radius: 4px;
-  padding: 0 4px;
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 0 5px;
   font-size: 10px;
+  font-weight: bold;
 }
 
 /* ---- hold to confirm ---- */
@@ -215,8 +266,16 @@ window.drawer scrolledwindow overshoot.top, window.drawer scrolledwindow oversho
 .notice.error { color: @ba_stop; }
 
 /* ---- small widgets ---- */
-.footer .sep { color: @ba_dim; }
-.badge.key { color: @ba_bright; font-weight: bold; }
+.footer .sep { color: alpha(@ba_dim, 0.55); margin: 0 4px; }
+.badge.key {
+  color: @ba_bright;
+  background: @ba_tile;
+  border: 1px solid @ba_border;
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 0 5px;
+  font-weight: bold;
+}
 label.empty { padding: 18px 4px; font-size: 12px; }
 
 /* A level bar for how much is used (widgets::meter). */

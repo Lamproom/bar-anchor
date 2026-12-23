@@ -22,6 +22,7 @@
 #[cfg(all(target_os = "linux", feature = "gtk"))]
 pub mod boot;
 pub mod catalog;
+pub mod config;
 #[cfg(unix)]
 pub mod control;
 #[cfg(all(target_os = "linux", feature = "gtk"))]
