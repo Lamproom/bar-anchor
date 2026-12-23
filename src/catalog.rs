@@ -1,4 +1,4 @@
-//! Single catalog of every Lamproom app (the 16 bar lamps plus the Gantry host).
+//! Single catalog of every Lamproom app (the 17 bar lamps plus the Gantry host).
 //!
 //! Used by Gantry's `$PATH` auto-discovery and Depot's (`lamproom`) doctor,
 //! status, theme, and setup commands so the suite's metadata lives in one place.
@@ -44,7 +44,7 @@ pub struct AppSpec {
     pub quiet_classes: &'static [&'static str],
 }
 
-/// Every app in the Lamproom suite (16 lamps in bar order plus Gantry).
+/// Every app in the Lamproom suite (17 lamps in bar order plus Gantry).
 pub const APPS: &[AppSpec] = &[
     AppSpec {
         id: "tannoy",
@@ -401,6 +401,31 @@ pub const APPS: &[AppSpec] = &[
         quiet_classes: &["armed"],
     },
     AppSpec {
+        id: "depot",
+        name: "Theme",
+        repo: "https://github.com/Lamproom/depot",
+        package: "lamproom-depot-bin",
+        role: AppRole::Lamp,
+        binary: "lamproom",
+        board_binary: Some("lamproom-board"),
+        drawer_socket: Some("lamproom"),
+        service: None,
+        auto_enable_service: false,
+        doctor_cmd: &["lamproom", "theme", "--json"],
+        fallback_doctor_cmd: &[],
+        setup_hint: None,
+        group: "desk",
+        fallback_icon: "\u{25d0}",
+        on_click: "lamproom toggle",
+        on_click_right: Some("lamproom theme next"),
+        on_click_middle: Some("lamproom theme flip"),
+        on_scroll_up: None,
+        on_scroll_down: None,
+        max_length: 20,
+        quiet_in: Some("desk"),
+        quiet_classes: &["quiet", "dark", "light"],
+    },
+    AppSpec {
         id: "concourse",
         name: "Concourse",
         repo: "https://github.com/Lamproom/concourse",
@@ -495,11 +520,15 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_has_sixteen_lamps_and_one_host() {
-        assert_eq!(APPS.len(), 17);
-        assert_eq!(lamps().count(), 16);
+    fn catalog_has_seventeen_lamps_and_one_host() {
+        assert_eq!(APPS.len(), 18);
+        assert_eq!(lamps().count(), 17);
         assert_eq!(APPS.iter().filter(|s| s.role == AppRole::Host).count(), 1);
         assert_eq!(find("gantry").map(|s| s.role), Some(AppRole::Host));
+        assert_eq!(
+            find("depot").map(|s| s.doctor_cmd),
+            Some(&["lamproom", "theme", "--json"][..])
+        );
     }
 
     #[test]

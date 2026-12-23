@@ -76,24 +76,41 @@ pub const TOKENS: [(&str, Rgb); 20] = [
 
 /// Suite-wide theme presets synced across Gantry, drawers, Signal Box, and Daypress.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum ThemeId {
     #[default]
     Nord,
     Gruvbox,
     Catppuccin,
+    TokyoNight,
+    RosePine,
+    Kanagawa,
     Paper,
+    Latte,
 }
 
 impl ThemeId {
-    pub const ALL: [Self; 4] = [Self::Nord, Self::Gruvbox, Self::Catppuccin, Self::Paper];
+    pub const ALL: [Self; 8] = [
+        Self::Nord,
+        Self::Gruvbox,
+        Self::Catppuccin,
+        Self::TokyoNight,
+        Self::RosePine,
+        Self::Kanagawa,
+        Self::Paper,
+        Self::Latte,
+    ];
 
     pub fn parse(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
             "nord" | "polar-night" | "dark" => Some(Self::Nord),
             "gruvbox" | "gruv" => Some(Self::Gruvbox),
             "catppuccin" | "catppuccin-mocha" | "mocha" => Some(Self::Catppuccin),
+            "tokyo-night" | "tokyonight" | "tokyo" => Some(Self::TokyoNight),
+            "rose-pine" | "rosepine" | "rose" => Some(Self::RosePine),
+            "kanagawa" | "wave" => Some(Self::Kanagawa),
             "paper" | "warm-paper" | "warmpaper" | "light" => Some(Self::Paper),
+            "latte" | "catppuccin-latte" => Some(Self::Latte),
             _ => None,
         }
     }
@@ -103,8 +120,32 @@ impl ThemeId {
             Self::Nord => "nord",
             Self::Gruvbox => "gruvbox",
             Self::Catppuccin => "catppuccin",
+            Self::TokyoNight => "tokyo-night",
+            Self::RosePine => "rose-pine",
+            Self::Kanagawa => "kanagawa",
             Self::Paper => "paper",
+            Self::Latte => "latte",
         }
+    }
+
+    /// Short display label for UI cards and bar tooltips.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Nord => "Nord",
+            Self::Gruvbox => "Gruvbox",
+            Self::Catppuccin => "Mocha",
+            Self::TokyoNight => "Tokyo Night",
+            Self::RosePine => "Rose Pine",
+            Self::Kanagawa => "Kanagawa",
+            Self::Paper => "Paper",
+            Self::Latte => "Latte",
+        }
+    }
+
+    /// Next theme in [`Self::ALL`], wrapping around.
+    pub fn next(self) -> Self {
+        let idx = Self::ALL.iter().position(|t| *t == self).unwrap_or(0);
+        Self::ALL[(idx + 1) % Self::ALL.len()]
     }
 
     /// Name expected by `daypress theme <name>`.
@@ -116,7 +157,7 @@ impl ThemeId {
     }
 
     pub fn is_light(self) -> bool {
-        matches!(self, Self::Paper)
+        matches!(self, Self::Paper | Self::Latte)
     }
 }
 
@@ -250,6 +291,99 @@ impl Palette {
                 hover_alpha: 0.18,
                 blue: (0x89, 0xb4, 0xfa),
             },
+            ThemeId::TokyoNight => Self {
+                id,
+                panel: (0x1a, 0x1b, 0x26),
+                panel_alpha: 0.96,
+                border: (0x41, 0x48, 0x68),
+                tile: (0x24, 0x28, 0x3b),
+                tile_hover: (0x2f, 0x35, 0x49),
+                menu: (0x1d, 0x1e, 0x2b),
+                well: (0x13, 0x14, 0x1c),
+                track: (0x3b, 0x42, 0x61),
+                fg: (0xc0, 0xca, 0xf5),
+                bright: (0xee, 0xf2, 0xff),
+                dim: (0x9a, 0xa5, 0xce),
+                ink: (0x15, 0x16, 0x1e),
+                accent: (0x7d, 0xcf, 0xff),
+                go: (0x9e, 0xce, 0x6a),
+                caution: (0xe6, 0xb9, 0x74),
+                burn: (0xff, 0x9e, 0x64),
+                stop: (0xf7, 0x76, 0x8e),
+                frost: (0x7d, 0xcf, 0xff),
+                violet: (0xbb, 0x9a, 0xf7),
+                idle: (0x8c, 0x95, 0xb8),
+                hint: (0x41, 0x48, 0x68),
+                pill_bg: (0x1f, 0x23, 0x35),
+                pill_alpha: 0.90,
+                pill_border: (0x56, 0x5f, 0x89),
+                pill_border_alpha: 0.55,
+                hover_bg: (0x7a, 0xa2, 0xf7),
+                hover_alpha: 0.18,
+                blue: (0x7a, 0xa2, 0xf7),
+            },
+            ThemeId::RosePine => Self {
+                id,
+                panel: (0x19, 0x17, 0x24),
+                panel_alpha: 0.96,
+                border: (0x40, 0x3d, 0x52),
+                tile: (0x23, 0x20, 0x33),
+                tile_hover: (0x2d, 0x2a, 0x40),
+                menu: (0x1c, 0x19, 0x29),
+                well: (0x12, 0x10, 0x1b),
+                track: (0x39, 0x35, 0x52),
+                fg: (0xe0, 0xde, 0xf4),
+                bright: (0xfa, 0xf4, 0xed),
+                dim: (0xa8, 0xa3, 0xbe),
+                ink: (0x19, 0x17, 0x24),
+                accent: (0x9c, 0xcf, 0xd8),
+                go: (0x95, 0xb8, 0xa4),
+                caution: (0xf6, 0xc1, 0x77),
+                burn: (0xeb, 0xbc, 0xba),
+                stop: (0xeb, 0x6f, 0x92),
+                frost: (0x9c, 0xcf, 0xd8),
+                violet: (0xc4, 0xa7, 0xe7),
+                idle: (0x90, 0x8c, 0xaa),
+                hint: (0x40, 0x3d, 0x52),
+                pill_bg: (0x1f, 0x1d, 0x2e),
+                pill_alpha: 0.90,
+                pill_border: (0x52, 0x4f, 0x67),
+                pill_border_alpha: 0.58,
+                hover_bg: (0xc4, 0xa7, 0xe7),
+                hover_alpha: 0.18,
+                blue: (0x6e, 0x9b, 0xc5),
+            },
+            ThemeId::Kanagawa => Self {
+                id,
+                panel: (0x1f, 0x1f, 0x28),
+                panel_alpha: 0.97,
+                border: (0x54, 0x54, 0x6d),
+                tile: (0x2a, 0x2a, 0x37),
+                tile_hover: (0x36, 0x36, 0x46),
+                menu: (0x22, 0x22, 0x2d),
+                well: (0x16, 0x16, 0x1d),
+                track: (0x43, 0x43, 0x58),
+                fg: (0xdc, 0xd7, 0xba),
+                bright: (0xf2, 0xec, 0xbc),
+                dim: (0xa8, 0xa3, 0x91),
+                ink: (0x16, 0x16, 0x1d),
+                accent: (0x7f, 0xb4, 0xca),
+                go: (0x98, 0xbb, 0x6c),
+                caution: (0xe6, 0xc3, 0x84),
+                burn: (0xff, 0xa0, 0x66),
+                stop: (0xff, 0x7c, 0x82),
+                frost: (0x7f, 0xb4, 0xca),
+                violet: (0xa9, 0x94, 0xcc),
+                idle: (0x8e, 0x8a, 0x9c),
+                hint: (0x4c, 0x4c, 0x63),
+                pill_bg: (0x25, 0x25, 0x30),
+                pill_alpha: 0.90,
+                pill_border: (0x62, 0x62, 0x7d),
+                pill_border_alpha: 0.55,
+                hover_bg: (0x7e, 0x9c, 0xd8),
+                hover_alpha: 0.18,
+                blue: (0x7e, 0x9c, 0xd8),
+            },
             ThemeId::Paper => Self {
                 id,
                 panel: (0xf7, 0xf3, 0xea),
@@ -280,6 +414,37 @@ impl Palette {
                 hover_bg: (0x4f, 0x73, 0x9e),
                 hover_alpha: 0.15,
                 blue: (0x3f, 0x62, 0x8c),
+            },
+            ThemeId::Latte => Self {
+                id,
+                panel: (0xef, 0xf1, 0xf5),
+                panel_alpha: 0.98,
+                border: (0xac, 0xb0, 0xbe),
+                tile: (0xe6, 0xe9, 0xef),
+                tile_hover: (0xdc, 0xe0, 0xe8),
+                menu: (0xf5, 0xf7, 0xfa),
+                well: (0xdf, 0xe3, 0xeb),
+                track: (0xcc, 0xd0, 0xda),
+                fg: (0x3c, 0x3f, 0x52),
+                bright: (0x1e, 0x20, 0x30),
+                dim: (0x56, 0x5a, 0x6e),
+                ink: (0xf7, 0xf9, 0xfc),
+                accent: (0x17, 0x61, 0x78),
+                go: (0x2c, 0x66, 0x22),
+                caution: (0x7c, 0x52, 0x06),
+                burn: (0x9e, 0x43, 0x12),
+                stop: (0xad, 0x22, 0x3e),
+                frost: (0x17, 0x61, 0x78),
+                violet: (0x6e, 0x36, 0xa8),
+                idle: (0x64, 0x68, 0x7d),
+                hint: (0xcc, 0xd0, 0xda),
+                pill_bg: (0xef, 0xf1, 0xf5),
+                pill_alpha: 0.94,
+                pill_border: (0x7c, 0x7f, 0x93),
+                pill_border_alpha: 0.45,
+                hover_bg: (0x1e, 0x66, 0xf5),
+                hover_alpha: 0.14,
+                blue: (0x1e, 0x66, 0xf5),
             },
         }
     }
@@ -457,6 +622,28 @@ pub fn write_active(id: ThemeId) -> anyhow::Result<PathBuf> {
     write_theme_to(&dir, id)
 }
 
+/// Applies `id` across the suite: writes `theme.json` and `palette.css`
+/// atomically (hot-reloading GTK drawers, Gantry, and watchers), and when
+/// `sync_wallpaper` is true and `BAR_ANCHOR_STATE_DIR` is unset, spawns
+/// `daypress theme <name>` detached so the UI never blocks.
+pub fn apply_suite(id: ThemeId, sync_wallpaper: bool) -> anyhow::Result<PathBuf> {
+    let path = write_active(id)?;
+    if sync_wallpaper && std::env::var_os("BAR_ANCHOR_STATE_DIR").is_none() {
+        let mut cmd = std::process::Command::new("daypress");
+        cmd.args(["theme", id.daypress_name()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        let _ = cmd.spawn();
+    }
+    Ok(path)
+}
+
 /// Writes `theme.json` and `palette.css` atomically into `dir`.
 pub fn write_theme_to(dir: &Path, id: ThemeId) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
@@ -610,7 +797,23 @@ mod tests {
         );
         assert_eq!(ThemeId::Paper.daypress_name(), "warm-paper");
         assert!(ThemeId::Paper.is_light());
+        assert!(ThemeId::Latte.is_light());
         assert!(!ThemeId::Nord.is_light());
+        assert_eq!(ThemeId::ALL.len(), 8);
+        for (i, id) in ThemeId::ALL.iter().enumerate() {
+            assert_eq!(ThemeId::parse(id.as_str()), Some(*id));
+            assert!(!id.label().is_empty());
+            let expected_next = ThemeId::ALL[(i + 1) % ThemeId::ALL.len()];
+            assert_eq!(id.next(), expected_next);
+            let encoded = serde_json::to_string(id).unwrap();
+            let decoded: ThemeId = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, *id);
+        }
+        assert_eq!(ThemeId::parse("tokyonight"), Some(ThemeId::TokyoNight));
+        assert_eq!(ThemeId::parse("rosepine"), Some(ThemeId::RosePine));
+        assert_eq!(ThemeId::parse("wave"), Some(ThemeId::Kanagawa));
+        assert_eq!(ThemeId::parse("catppuccin-latte"), Some(ThemeId::Latte));
+        assert_eq!(ThemeId::Latte.daypress_name(), "latte");
 
         let dir = std::env::temp_dir().join(format!("ba-theme-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
