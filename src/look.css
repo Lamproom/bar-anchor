@@ -70,6 +70,9 @@ entry.search, window.drawer entry {
   transition: border-color 140ms, box-shadow 140ms;
 }
 window.drawer entry text placeholder { color: @ba_dim; opacity: 1; }
+/* A search entry's magnifier and clear icon, clear of the text. */
+window.drawer entry > image:first-child { margin-right: 8px; }
+window.drawer entry > text + image { margin-left: 6px; }
 window.drawer entry:focus-within {
   border-color: @ba_accent;
   box-shadow: 0 0 0 2px alpha(@ba_accent, 0.20);
