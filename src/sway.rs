@@ -273,7 +273,8 @@ mod tests {
                 s.write_all(magic).unwrap();
                 s.write_all(&len.to_ne_bytes()).unwrap();
                 s.write_all(&GET_OUTPUTS.to_ne_bytes()).unwrap();
-                s.write_all(b"[\"x\"]and more").unwrap();
+                // The client hangs up on a bad header before reading the body.
+                let _ = s.write_all(b"[\"x\"]and more");
             }
             asked
         });
