@@ -191,6 +191,7 @@ All Lamproom Rust apps build and publish releases locally from a Linux workstati
 - On `v*` tag pushes, checks `Cargo.toml` and any `release.toml` `extra_version_checks` against the tagged commit.
 - Skips build and test steps on docs/artwork-only pushes.
 - Runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` for each claimed platform (`PREPUSH_PLATFORMS` in `.githooks/env`, else `checked`/`platforms` in `docs/assets/suite.toml`, else all three), `cargo test --workspace --locked` on the host, optional Windows tests under `wine` (`PREPUSH_WINE_TESTS=1`), and `cargo deny check bans licenses sources` when `deny.toml` and `cargo-deny` are present.
+- Everything after rustfmt is one job, `.githooks/pre-push --checks`, handed to `lowprio`: a `yard exec` that runs on the app's Switchyard place when its `.yard.toml` has `[remote]`, so a push does not wait on this desktop's main line.
 
 ```sh
 cp ../bar-anchor/tools/pre-push .githooks/pre-push

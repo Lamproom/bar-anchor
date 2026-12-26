@@ -2,14 +2,22 @@
 # Pre-push gate for bar-anchor itself (no GitHub Actions CI).
 # Checks rustfmt, default and --features gtk clippy/tests, cross-target clippy
 # for Windows and macOS, and rustdoc. Skips build/test on docs-only pushes.
+# The checks after rustfmt are one heavy job, `pre-push --checks`, handed to
+# lowprio, so they run on a Switchyard place (.yard.toml's [remote]) as the
+# shared tools/pre-push does; `--checks` reads no git.
 # Turned on per clone with `git config core.hooksPath .githooks`.
 set -euo pipefail
-cd "$(git rev-parse --show-toplevel)"
+checks_only=0
+if [[ ${1:-} == --checks ]]; then
+  checks_only=1
+else
+  cd "$(git rev-parse --show-toplevel)"
+fi
 
 zero=0000000000000000000000000000000000000000
 need_checks=1
 
-if [[ ! -t 0 ]]; then
+if (( checks_only == 0 )) && [[ ! -t 0 ]]; then
   mapfile -t refs
   if (( ${#refs[@]} > 0 )); then
     code_changed=0
@@ -44,39 +52,41 @@ fi
 
 (( need_checks == 1 )) || exit 0
 
-run=()
-if command -v lowprio >/dev/null 2>&1; then
-  run=(env LOWPRIO_HERE=1 lowprio)
-fi
-
-echo "pre-push: rustfmt" >&2
-if ! cargo fmt --all -- --check; then
-  echo "error: code is not formatted; run cargo fmt --all and commit" >&2
-  exit 1
+if (( checks_only == 0 )); then
+  echo "pre-push: rustfmt" >&2
+  if ! cargo fmt --all -- --check; then
+    echo "error: code is not formatted; run cargo fmt --all and commit" >&2
+    exit 1
+  fi
+  # Stdin from /dev/null: a pipe would make lowprio run it here directly.
+  if command -v lowprio >/dev/null 2>&1; then
+    exec lowprio .githooks/pre-push --checks </dev/null
+  fi
+  exec .githooks/pre-push --checks </dev/null
 fi
 
 echo "pre-push: clippy (default)" >&2
-${run[@]+"${run[@]}"} cargo clippy --all-targets --locked -- -D warnings
+cargo clippy --all-targets --locked -- -D warnings
 
 echo "pre-push: test (default)" >&2
-${run[@]+"${run[@]}"} cargo test --locked
+cargo test --locked
 
 if [[ "$(uname -s)" == Linux ]]; then
   echo "pre-push: clippy (gtk)" >&2
-  ${run[@]+"${run[@]}"} cargo clippy --all-targets --features gtk --locked -- -D warnings
+  cargo clippy --all-targets --features gtk --locked -- -D warnings
 
   echo "pre-push: test (gtk)" >&2
-  ${run[@]+"${run[@]}"} cargo test --features gtk --locked
+  cargo test --features gtk --locked
 fi
 
 for target in x86_64-pc-windows-gnu aarch64-apple-darwin; do
   if rustup target list --installed | grep -qx "$target"; then
     echo "pre-push: clippy ($target)" >&2
-    ${run[@]+"${run[@]}"} cargo clippy --all-targets --locked --target "$target" -- -D warnings
+    cargo clippy --all-targets --locked --target "$target" -- -D warnings
   else
     echo "pre-push: skipped $target; run rustup target add $target to check it" >&2
   fi
 done
 
 echo "pre-push: rustdoc" >&2
-RUSTDOCFLAGS="-D warnings" ${run[@]+"${run[@]}"} cargo doc --no-deps --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
