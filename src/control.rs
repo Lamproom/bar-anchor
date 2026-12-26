@@ -68,7 +68,10 @@ impl Server {
         std::thread::spawn(move || {
             let _lock = self._lock;
             for stream in self.listener.incoming() {
-                let Ok(mut stream) = stream else { continue };
+                let Ok(mut stream) = stream else {
+                    std::thread::sleep(Duration::from_millis(30));
+                    continue;
+                };
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                 let mut line = String::new();
                 if BufReader::new(&stream).read_line(&mut line).unwrap_or(0) == 0 {

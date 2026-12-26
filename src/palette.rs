@@ -654,12 +654,19 @@ pub fn active() -> Palette {
     Palette::for_theme(active_theme())
 }
 
+#[derive(Deserialize)]
+struct ThemeHeader {
+    theme: Option<String>,
+}
+
 fn read_theme_file(path: &Path) -> Option<ThemeId> {
     let raw = std::fs::read_to_string(path).ok()?;
-    let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    val.get("theme")
-        .and_then(serde_json::Value::as_str)
-        .and_then(ThemeId::parse)
+    parse_theme_header(&raw)
+}
+
+fn parse_theme_header(raw: &str) -> Option<ThemeId> {
+    let header: ThemeHeader = serde_json::from_str(raw).ok()?;
+    header.theme.as_deref().and_then(ThemeId::parse)
 }
 
 /// Writes `theme.json` and `palette.css` atomically into [`state_dir`].
@@ -685,7 +692,11 @@ pub fn apply_suite(id: ThemeId, sync_wallpaper: bool) -> anyhow::Result<PathBuf>
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
-        let _ = cmd.spawn();
+        if let Ok(mut child) = cmd.spawn() {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
     }
     Ok(path)
 }
@@ -895,6 +906,7 @@ mod tests {
             auto_width: true,
             scrim: crate::config::ScrimMode::Subtle,
             panel_alpha: 0.96,
+            idle_exit_secs: None,
         };
         let custom_json: serde_json::Value = serde_json::from_str(
             &Palette::for_theme(ThemeId::Paper).to_theme_json_with(&custom_cfg),
@@ -925,5 +937,22 @@ mod tests {
     fn contrast_is_wcag_s() {
         assert!((contrast((255, 255, 255), (0, 0, 0)) - 21.0).abs() < 0.01);
         assert!((contrast((0x77, 0x77, 0x77), (255, 255, 255)) - 4.48).abs() < 0.01);
+    }
+
+    #[test]
+    fn theme_header_parses_minimal_and_rejects_invalid() {
+        assert_eq!(
+            parse_theme_header(r#"{"theme":"gruvbox"}"#),
+            Some(ThemeId::Gruvbox)
+        );
+        assert_eq!(
+            parse_theme_header(r##"{"theme":"warm-paper","colors":{"fg":"#111"}}"##),
+            Some(ThemeId::Paper)
+        );
+        assert_eq!(parse_theme_header(r#"{"light":false}"#), None);
+        assert_eq!(parse_theme_header(r#"{"theme":null}"#), None);
+        assert_eq!(parse_theme_header(r#"{"theme":123}"#), None);
+        assert_eq!(parse_theme_header(r#"{"theme":"unknown"}"#), None);
+        assert_eq!(parse_theme_header("not json"), None);
     }
 }

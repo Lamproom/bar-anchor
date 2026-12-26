@@ -42,11 +42,28 @@ enum Msg {
     Lost,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RegionKey {
+    Closed,
+    Panel(i32, i32, i32, i32),
+    Monitor,
+}
+
+pub(crate) fn rect_int(r: Rect) -> (i32, i32, i32, i32) {
+    (
+        r.x.floor() as i32,
+        r.y.floor() as i32,
+        r.w.ceil() as i32 + 1,
+        r.h.ceil() as i32 + 1,
+    )
+}
+
 pub struct Outside {
     window: gtk::Window,
     name: String,
     on_outside: RefCell<Option<Box<dyn Fn()>>>,
     rect: Cell<Rect>,
+    last_region: Cell<Option<RegionKey>>,
     open: Cell<bool>,
     /// Counts openings, so a late message from an earlier one is ignored.
     opening: Cell<u64>,
@@ -67,6 +84,7 @@ impl Outside {
             name: name.to_owned(),
             on_outside: RefCell::new(None),
             rect: Cell::default(),
+            last_region: Cell::new(None),
             open: Cell::new(false),
             opening: Cell::new(0),
             presses: RefCell::new(None),
@@ -77,6 +95,7 @@ impl Outside {
         let w = Rc::downgrade(&o);
         o.window.connect_map(move |_| {
             if let Some(o) = w.upgrade() {
+                o.last_region.set(None);
                 o.apply_region();
             }
         });
@@ -217,17 +236,21 @@ impl Outside {
             // Without the layers a press on the panel looks like one outside.
             Msg::Press(_, None) => {}
             Msg::Press(p, Some(layers)) => {
-                let configured = self.bar.borrow().clone();
-                let bar = crate::handoff::active_bar_namespace(&configured);
                 let seen = Seen {
                     layers: &layers,
                     name: &self.name,
                     pid: std::process::id().into(),
                     panel: self.rect.get(),
-                    bar: &bar,
                     keeps_monitor: self.window.surface().is_some_and(|s| has_touch(&s)),
                 };
-                match seen.verdict(p, |x, y| on_popup(self.window.upcast_ref(), x, y)) {
+                match seen.verdict(
+                    p,
+                    |x, y| on_popup(self.window.upcast_ref(), x, y),
+                    || {
+                        let configured = self.bar.borrow();
+                        crate::handoff::active_bar_namespace(&configured)
+                    },
+                ) {
                     Verdict::Inside => return,
                     Verdict::Outside { bar } => self.bar_press.set(bar.then(Instant::now)),
                 }
@@ -244,25 +267,35 @@ impl Outside {
         let Some(surface) = self.window.surface() else {
             return;
         };
-        let empty = || cairo::Region::create();
-        if !self.open.get() {
-            surface.set_input_region(Some(&empty()));
+        let key = if !self.open.get() {
+            RegionKey::Closed
         } else if self.presses.borrow().is_some() && !has_touch(&surface) {
             let r = self.rect.get();
             if r.w <= 0.0 || r.h <= 0.0 {
                 return;
             }
-            surface.set_input_region(Some(&cairo::Region::create_rectangle(
-                &cairo::RectangleInt::new(
-                    r.x.floor() as i32,
-                    r.y.floor() as i32,
-                    r.w.ceil() as i32 + 1,
-                    r.h.ceil() as i32 + 1,
-                ),
-            )));
+            let (x, y, w, h) = rect_int(r);
+            RegionKey::Panel(x, y, w, h)
         } else {
-            surface.set_input_region(None);
+            RegionKey::Monitor
+        };
+        if self.last_region.get() == Some(key) {
+            return;
         }
+        match key {
+            RegionKey::Closed => {
+                surface.set_input_region(Some(&cairo::Region::create()));
+            }
+            RegionKey::Panel(x, y, w, h) => {
+                surface.set_input_region(Some(&cairo::Region::create_rectangle(
+                    &cairo::RectangleInt::new(x, y, w, h),
+                )));
+            }
+            RegionKey::Monitor => {
+                surface.set_input_region(None);
+            }
+        }
+        self.last_region.set(Some(key));
         // The region travels with the next frame.
         surface.queue_render();
     }
@@ -287,13 +320,17 @@ struct Seen<'a> {
     pid: i64,
     /// In window coordinates.
     panel: Rect,
-    bar: &'a str,
     /// The window takes every press on its monitor, not just the panel's.
     keeps_monitor: bool,
 }
 
 impl Seen<'_> {
-    fn verdict(&self, p: Press, on_popup: impl Fn(f64, f64) -> bool) -> Verdict {
+    fn verdict(
+        &self,
+        p: Press,
+        on_popup: impl Fn(f64, f64) -> bool,
+        resolve_bar: impl FnOnce() -> String,
+    ) -> Verdict {
         let own = self.own();
         if let Some(l) = own {
             let (x, y) = (p.x - l.x, p.y - l.y);
@@ -303,7 +340,7 @@ impl Seen<'_> {
         }
         let spent = self.keeps_monitor && own.is_some_and(|l| l.contains(p.x, p.y));
         Verdict::Outside {
-            bar: !spent && self.on_bar(p),
+            bar: !spent && self.on_bar(p, resolve_bar),
         }
     }
 
@@ -321,11 +358,12 @@ impl Seen<'_> {
             .or_else(|| mine().next())
     }
 
-    fn on_bar(&self, p: Press) -> bool {
+    fn on_bar(&self, p: Press, resolve_bar: impl FnOnce() -> String) -> bool {
+        let bar = resolve_bar();
         let mut bars = self
             .layers
             .iter()
-            .filter(|(_, l)| crate::handoff::matches_bar_namespace(&l.namespace, self.bar))
+            .filter(|(_, l)| crate::handoff::matches_bar_namespace(&l.namespace, &bar))
             .peekable();
         if bars.peek().is_some() {
             return bars.any(|(_, l)| l.contains(p.x, p.y));
@@ -409,13 +447,14 @@ mod tests {
                 w: 200.0,
                 h: 300.0,
             },
-            bar: "waybar",
             keeps_monitor,
         };
         // A menu that reaches past the panel.
-        seen.verdict(Press { x, y }, |x, y| {
-            x > 300.0 && x < 350.0 && y > 100.0 && y < 150.0
-        })
+        seen.verdict(
+            Press { x, y },
+            |x, y| x > 300.0 && x < 350.0 && y > 100.0 && y < 150.0,
+            || "waybar".to_owned(),
+        )
     }
 
     const OUT: Verdict = Verdict::Outside { bar: false };

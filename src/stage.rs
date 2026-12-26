@@ -10,6 +10,7 @@ use gtk::subclass::prelude::*;
 use std::cell::{Cell, RefCell};
 
 type OnPlaced = Box<dyn Fn((f64, f64))>;
+type PlacedKey = ((i32, i32, i32, i32), (f64, f64));
 
 mod imp {
     use super::*;
@@ -22,6 +23,7 @@ mod imp {
         pub gap: Cell<f64>,
         pub rect: Cell<Rect>,
         pub origin: Cell<(f64, f64)>,
+        pub last_placed: Cell<Option<PlacedKey>>,
         pub on_outside: RefCell<Option<Box<dyn Fn()>>>,
         pub on_placed: RefCell<Option<OnPlaced>>,
     }
@@ -84,7 +86,10 @@ mod imp {
             let t = gtk::gsk::Transform::new()
                 .translate(&Point::new(rect.x.round() as f32, rect.y.round() as f32));
             child.allocate(rect.w.round() as i32, rect.h.round() as i32, -1, Some(t));
-            if let Some(f) = self.on_placed.borrow().as_ref() {
+            let placed = (crate::outside::rect_int(rect), origin);
+            if self.last_placed.replace(Some(placed)) != Some(placed)
+                && let Some(f) = self.on_placed.borrow().as_ref()
+            {
                 f(origin);
             }
         }
@@ -129,6 +134,7 @@ impl Stage {
     }
 
     pub fn connect_placed(&self, f: impl Fn((f64, f64)) + 'static) {
+        self.imp().last_placed.set(None);
         *self.imp().on_placed.borrow_mut() = Some(Box::new(f));
     }
 }

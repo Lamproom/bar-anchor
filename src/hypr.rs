@@ -268,10 +268,13 @@ pub fn compute_anchor(
 /// drawer's.
 pub fn anchor(bar_namespace: &str, center: bool) -> Option<Anchor> {
     socket()?;
-    let cursor = query("j/cursorpos").unwrap_or_default();
+    let cursor = if center {
+        String::new()
+    } else {
+        query("j/cursorpos").unwrap_or_default()
+    };
     let monitors = query("j/monitors").ok()?;
     let layers = query("j/layers").unwrap_or_default();
-    let cursor = if center { String::new() } else { cursor };
     compute_anchor(&cursor, &monitors, &layers, bar_namespace, center).ok()
 }
 

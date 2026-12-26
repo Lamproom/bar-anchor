@@ -8,6 +8,7 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Drawers whose base width is at or below this value scale automatically with
 /// [`Scale`] when [`Config::auto_width`] is enabled. Wider boards (Concourse,
@@ -217,6 +218,11 @@ pub struct Config {
     pub auto_width: bool,
     pub scrim: ScrimMode,
     pub panel_alpha: f64,
+    /// Idle exit timeout in seconds for hidden drawers.
+    /// `None` uses the app's default, `Some(0)` disables idle exit, and
+    /// `Some(n)` exits after `n` seconds hidden.
+    #[serde(default)]
+    pub idle_exit_secs: Option<u64>,
 }
 
 impl Default for Config {
@@ -226,6 +232,7 @@ impl Default for Config {
             auto_width: true,
             scrim: ScrimMode::Strong,
             panel_alpha: 1.0,
+            idle_exit_secs: None,
         }
     }
 }
@@ -329,6 +336,17 @@ impl Config {
             self.panel_alpha.clamp(MIN_ALPHA, 1.0)
         } else {
             1.0
+        }
+    }
+
+    /// Resolves `idle_exit_secs` against an app's `default` timeout.
+    /// Returns `None` when disabled (`Some(0)` or zero default).
+    pub fn effective_idle_exit(&self, default: Duration) -> Option<Duration> {
+        match self.idle_exit_secs {
+            Some(0) => None,
+            Some(n) => Some(Duration::from_secs(n)),
+            None if default.is_zero() => None,
+            None => Some(default),
         }
     }
 
@@ -535,12 +553,47 @@ mod tests {
             auto_width: true,
             scrim: ScrimMode::Subtle,
             panel_alpha: 0.94,
+            idle_exit_secs: Some(300),
         };
         cfg.save_to(&path).unwrap();
         let loaded = Config::load_from(&path);
         assert_eq!(loaded, cfg);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn idle_exit_secs_round_trips_and_resolves() {
+        let default = Duration::from_secs(180);
+
+        let none_cfg = Config::default();
+        assert_eq!(none_cfg.idle_exit_secs, None);
+        assert_eq!(none_cfg.effective_idle_exit(default), Some(default));
+        assert_eq!(none_cfg.effective_idle_exit(Duration::ZERO), None);
+        let none_toml = toml::to_string_pretty(&none_cfg).unwrap();
+        assert_eq!(Config::parse(&none_toml).unwrap().idle_exit_secs, None);
+        assert_eq!(Config::parse("").unwrap().idle_exit_secs, None);
+
+        let off_cfg = Config {
+            idle_exit_secs: Some(0),
+            ..Config::default()
+        };
+        let off_toml = toml::to_string_pretty(&off_cfg).unwrap();
+        let off_loaded = Config::parse(&off_toml).unwrap();
+        assert_eq!(off_loaded.idle_exit_secs, Some(0));
+        assert_eq!(off_loaded.effective_idle_exit(default), None);
+
+        let custom_cfg = Config {
+            idle_exit_secs: Some(45),
+            ..Config::default()
+        };
+        let custom_toml = toml::to_string_pretty(&custom_cfg).unwrap();
+        let custom_loaded = Config::parse(&custom_toml).unwrap();
+        assert_eq!(custom_loaded.idle_exit_secs, Some(45));
+        assert_eq!(
+            custom_loaded.effective_idle_exit(default),
+            Some(Duration::from_secs(45))
+        );
     }
 
     #[cfg(unix)]

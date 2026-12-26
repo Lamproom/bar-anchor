@@ -212,7 +212,9 @@ pub fn anchor(bar_namespace: &str, hint: BarHint, center: bool) -> Option<Anchor
         return Some(a);
     }
     let all = candidates();
-    let here = all.iter().any(|c| !c.elsewhere && c.answers());
+    let here = all.len() > 1
+        && all.iter().any(|c| c.elsewhere)
+        && all.iter().any(|c| !c.elsewhere && c.answers());
     all.iter()
         .filter(|c| !(here && c.elsewhere))
         .find_map(|c| match c.name {

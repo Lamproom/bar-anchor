@@ -22,7 +22,7 @@
 use crate::drawers;
 use gtk::prelude::*;
 use gtk::{gio, glib};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -52,7 +52,7 @@ pub fn application(app_id: &str) -> gtk::Application {
 /// Runs `f` on the first activation only, and keeps the application alive
 /// with no window shown (a closed drawer has none).
 pub fn on_activate_once(app: &gtk::Application, f: impl FnOnce(&gtk::Application) + 'static) {
-    let f = std::cell::RefCell::new(Some(f));
+    let f = RefCell::new(Some(f));
     app.connect_activate(move |app| {
         if let Some(f) = f.borrow_mut().take() {
             std::mem::forget(app.hold());
@@ -73,6 +73,25 @@ pub fn join_drawers<M: Send + 'static>(
     let tx = tx.clone();
     drawers::listen(name, move || {
         let _ = tx.send_blocking(msg());
+    })
+    .inspect_err(|e| eprintln!("{name}: one drawer at a time is off: {e}"))
+    .ok()
+}
+
+/// Like [`join_drawers`], except it checks `open` on the listener thread and
+/// drops notifications while the drawer is closed so the GTK main loop stays
+/// asleep.
+pub fn join_drawers_when<M: Send + 'static>(
+    name: &str,
+    open: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    tx: &async_channel::Sender<M>,
+    msg: fn() -> M,
+) -> Option<drawers::Listener> {
+    let tx = tx.clone();
+    drawers::listen(name, move || {
+        if open.load(std::sync::atomic::Ordering::Acquire) {
+            let _ = tx.send_blocking(msg());
+        }
     })
     .inspect_err(|e| eprintln!("{name}: one drawer at a time is off: {e}"))
     .ok()
@@ -161,6 +180,63 @@ pub fn watch_files(
         monitors.push(m);
     }
     monitors
+}
+
+type ConfigListener = Box<dyn Fn(&crate::config::Config) -> bool>;
+
+struct ConfigWatch {
+    path: PathBuf,
+    _monitors: Vec<gio::FileMonitor>,
+    listeners: Vec<ConfigListener>,
+}
+
+thread_local! {
+    static CONFIG_WATCH: RefCell<Option<ConfigWatch>> = const { RefCell::new(None) };
+}
+
+/// Watches `config.toml` once per process and notifies every live listener
+/// with the freshly loaded config. A listener returns `false` to unsubscribe
+/// (for example once its weak reference is gone).
+pub(crate) fn watch_config(listener: impl Fn(&crate::config::Config) -> bool + 'static) {
+    let Some(cfg_path) = crate::config::config_path() else {
+        return;
+    };
+    CONFIG_WATCH.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let needs_new = guard.as_ref().is_none_or(|w| w.path != cfg_path);
+        if needs_new {
+            if let Some(parent) = cfg_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let monitors = watch_files(vec![cfg_path.clone()], || {
+                let cfg = crate::config::Config::load();
+                CONFIG_WATCH.with(|slot| {
+                    let mut guard = slot.borrow_mut();
+                    let Some(w) = guard.as_mut() else { return };
+                    let mut listeners = std::mem::take(&mut w.listeners);
+                    drop(guard);
+                    listeners.retain(|f| f(&cfg));
+                    let mut guard = slot.borrow_mut();
+                    if let Some(w) = guard.as_mut() {
+                        listeners.append(&mut w.listeners);
+                        w.listeners = listeners;
+                        if w.listeners.is_empty() {
+                            *guard = None;
+                        }
+                    }
+                });
+            });
+            let mut listeners = guard.take().map(|w| w.listeners).unwrap_or_default();
+            listeners.push(Box::new(listener));
+            *guard = Some(ConfigWatch {
+                path: cfg_path,
+                _monitors: monitors,
+                listeners,
+            });
+        } else if let Some(w) = guard.as_mut() {
+            w.listeners.push(Box::new(listener));
+        }
+    });
 }
 
 #[cfg(test)]

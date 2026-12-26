@@ -34,7 +34,8 @@ use gtk4_layer_shell::{Edge as LsEdge, Layer, LayerShell};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 /// Backdrop scrim policy for one drawer.
@@ -206,6 +207,13 @@ struct Ticker {
     source: Option<glib::SourceId>,
 }
 
+struct IdleExit {
+    app: glib::WeakRef<gtk::Application>,
+    default_timeout: Duration,
+    can_exit: Rc<dyn Fn() -> bool>,
+    source: Option<glib::SourceId>,
+}
+
 type Hook<T> = RefCell<Vec<Rc<dyn Fn(T)>>>;
 
 /// One drawer: build it once at startup, then [`open`](Drawer::open) and
@@ -221,12 +229,21 @@ pub struct Drawer {
     gap: Cell<f64>,
     scrim: Cell<Scrim>,
     config: RefCell<crate::config::Config>,
-    _config_watch: RefCell<Vec<gtk::gio::FileMonitor>>,
     open: Cell<bool>,
+    open_flag: Arc<AtomicBool>,
+    idle_exit: RefCell<Option<IdleExit>>,
+    trim_source: RefCell<Option<glib::SourceId>>,
     on_close: Hook<Close>,
     on_hidden: Hook<()>,
     tickers: RefCell<Vec<Ticker>>,
     presence: RefCell<Option<Presence>>,
+}
+
+impl Drop for Drawer {
+    fn drop(&mut self) {
+        self.cancel_idle_exit();
+        self.cancel_trim();
+    }
 }
 
 impl Drawer {
@@ -274,25 +291,23 @@ impl Drawer {
             gap,
             scrim,
             config: RefCell::new(cfg),
-            _config_watch: RefCell::new(vec![]),
             open: Cell::new(false),
+            open_flag: Arc::new(AtomicBool::new(false)),
+            idle_exit: RefCell::new(None),
+            trim_source: RefCell::new(None),
             on_close: RefCell::new(vec![]),
             on_hidden: RefCell::new(vec![]),
             tickers: RefCell::new(vec![]),
             presence: RefCell::new(None),
         });
-        if let Some(cfg_path) = crate::config::config_path() {
-            if let Some(parent) = cfg_path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let w = Rc::downgrade(&d);
-            let monitors = crate::boot::watch_files(vec![cfg_path], move || {
-                if let Some(d) = w.upgrade() {
-                    d.reload_config();
-                }
-            });
-            *d._config_watch.borrow_mut() = monitors;
-        }
+        let w = Rc::downgrade(&d);
+        crate::boot::watch_config(move |cfg| {
+            let Some(d) = w.upgrade() else {
+                return false;
+            };
+            d.reload_config(cfg);
+            true
+        });
         let w = Rc::downgrade(&d);
         d.stage.connect_outside(move || {
             if let Some(d) = w.upgrade() {
@@ -344,6 +359,114 @@ impl Drawer {
         self.open.get()
     }
 
+    /// Shared open state for background listeners (such as
+    /// [`crate::boot::join_drawers_when`]).
+    pub fn open_flag(&self) -> Arc<AtomicBool> {
+        self.open_flag.clone()
+    }
+
+    /// Exits `app` after the drawer stays hidden past the configured
+    /// `idle_exit_secs` (or `default_timeout` when unset; `Some(0)` disables).
+    /// `can_exit` is checked when the timer fires; returning `false` re-arms
+    /// it. Do not capture a strong `Rc<Drawer>` inside `can_exit`.
+    pub fn enable_idle_exit(
+        self: &Rc<Self>,
+        app: &gtk::Application,
+        default_timeout: Duration,
+        can_exit: impl Fn() -> bool + 'static,
+    ) {
+        self.cancel_idle_exit();
+        self.config.borrow_mut().idle_exit_secs = crate::config::Config::load().idle_exit_secs;
+        *self.idle_exit.borrow_mut() = Some(IdleExit {
+            app: app.downgrade(),
+            default_timeout,
+            can_exit: Rc::new(can_exit),
+            source: None,
+        });
+        if !self.open.get() {
+            self.arm_idle_exit();
+        }
+    }
+
+    fn cancel_idle_exit(&self) {
+        if let Some(state) = self.idle_exit.borrow_mut().as_mut()
+            && let Some(src) = state.source.take()
+        {
+            src.remove();
+        }
+    }
+
+    fn arm_idle_exit(self: &Rc<Self>) {
+        self.cancel_idle_exit();
+        if self.open.get() {
+            return;
+        }
+        let Some(default_timeout) = self.idle_exit.borrow().as_ref().map(|s| s.default_timeout)
+        else {
+            return;
+        };
+        let Some(timeout) = self.config.borrow().effective_idle_exit(default_timeout) else {
+            return;
+        };
+        // GLib timeouts take milliseconds in u32.
+        let timeout = timeout.min(Duration::from_millis(u32::MAX.into()));
+        let w = Rc::downgrade(self);
+        let src = glib::timeout_add_local_once(timeout, move || {
+            let Some(d) = w.upgrade() else { return };
+            let (app, can_exit) = {
+                let mut slot = d.idle_exit.borrow_mut();
+                let Some(state) = slot.as_mut() else {
+                    return;
+                };
+                // Already firing; clear handle without calling remove().
+                state.source = None;
+                (state.app.upgrade(), state.can_exit.clone())
+            };
+            if d.open.get() {
+                return;
+            }
+            let Some(app) = app else { return };
+            if can_exit() {
+                d.quit(&app);
+            } else {
+                d.arm_idle_exit();
+            }
+        });
+        if let Some(state) = self.idle_exit.borrow_mut().as_mut() {
+            state.source = Some(src);
+        } else {
+            src.remove();
+        }
+    }
+
+    fn cancel_trim(&self) {
+        if let Some(src) = self.trim_source.borrow_mut().take() {
+            src.remove();
+        }
+    }
+
+    fn schedule_trim(self: &Rc<Self>) {
+        self.cancel_trim();
+        #[cfg(target_env = "gnu")]
+        {
+            if self.open.get() {
+                return;
+            }
+            let w = Rc::downgrade(self);
+            let src = glib::timeout_add_local_once(Duration::from_secs(10), move || {
+                let Some(d) = w.upgrade() else { return };
+                // Already firing; clear handle without calling remove().
+                d.trim_source.borrow_mut().take();
+                if !d.open.get() {
+                    unsafe {
+                        libc::malloc_trim(0);
+                    }
+                }
+            });
+            *self.trim_source.borrow_mut() = Some(src);
+        }
+    }
+
     /// Changes the panel's width, height share and gap (a config reload).
     /// Applies suite-wide auto-width scaling to `width`.
     pub fn set_geometry(&self, width: f64, max_height: f64, gap: f64) {
@@ -365,15 +488,17 @@ impl Drawer {
         self.config.borrow().effective_width(self.base_width.get())
     }
 
-    fn reload_config(&self) {
-        let cfg = crate::config::Config::load();
+    fn reload_config(self: &Rc<Self>, cfg: &crate::config::Config) {
         let eff_w = cfg.effective_width(self.base_width.get());
         let scale = cfg.scale;
-        *self.config.borrow_mut() = cfg;
+        *self.config.borrow_mut() = cfg.clone();
         self.stage
             .set_geometry(eff_w, self.max_height.get(), self.gap.get());
         self.sync_scrim(self.open.get());
         crate::look::sync_scale_classes(&self.window, scale);
+        if self.idle_exit.borrow().is_some() {
+            self.arm_idle_exit();
+        }
     }
 
     fn sync_scrim(&self, open: bool) {
@@ -410,6 +535,8 @@ impl Drawer {
     /// Opens at `anchor` (or shows it again there). `render` builds the
     /// content before the window maps, so the first frame is complete.
     pub fn open(self: &Rc<Self>, anchor: Option<Anchor>, render: impl FnOnce(Opening)) -> Opening {
+        self.cancel_idle_exit();
+        self.cancel_trim();
         if let Some(o) = &self.outside {
             o.opened();
         }
@@ -423,6 +550,7 @@ impl Drawer {
         let edge = anchor.as_ref().filter(|a| !a.center).map(|a| a.edge);
         self.stage.set_anchor(anchor);
         let fresh = !self.open.replace(true);
+        self.open_flag.store(true, Ordering::Release);
         let opening = if fresh {
             Opening::Fresh
         } else {
@@ -473,6 +601,10 @@ impl Drawer {
         if !self.open.replace(false) {
             return false;
         }
+        self.open_flag.store(false, Ordering::Release);
+        if self.options.join_drawers {
+            drawers::closed(self.options.name);
+        }
         self.sync_scrim(false);
         if let Some(o) = &self.outside {
             o.closing();
@@ -494,6 +626,10 @@ impl Drawer {
                 let hooks: Vec<_> = d.on_hidden.borrow().clone();
                 for f in hooks {
                     f(());
+                }
+                if !d.open.get() {
+                    d.arm_idle_exit();
+                    d.schedule_trim();
                 }
             }
         });
@@ -547,6 +683,8 @@ impl Drawer {
     /// Gives the mouse binds back to the compositor. Every exit path calls
     /// it; [`quit`](Drawer::quit) and [`exit`](Drawer::exit) do.
     pub fn shutdown(&self) {
+        self.cancel_idle_exit();
+        self.cancel_trim();
         if let Some(o) = &self.outside {
             o.shutdown();
         }

@@ -10,8 +10,11 @@
 
 use gtk::gdk;
 use gtk::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 /// The base stylesheet, after the tokens.
 pub const BASE_CSS: &str = include_str!("look.css");
@@ -52,6 +55,39 @@ pub fn shared_style_file() -> Option<PathBuf> {
     crate::config::config_dir().map(|d| d.join("bar-anchor").join("style.css"))
 }
 
+struct TrackedCss {
+    provider: gtk::CssProvider,
+    last: Cell<Option<(usize, u64)>>,
+}
+
+impl TrackedCss {
+    fn new() -> Self {
+        Self {
+            provider: gtk::CssProvider::new(),
+            last: Cell::new(None),
+        }
+    }
+
+    fn load(&self, css: &str) -> bool {
+        let key = css_key(css);
+        if self.last.get() == key {
+            return false;
+        }
+        self.provider.load_from_string(css);
+        self.last.set(key);
+        true
+    }
+}
+
+fn css_key(css: &str) -> Option<(usize, u64)> {
+    if css.is_empty() {
+        return None;
+    }
+    let mut h = DefaultHasher::new();
+    css.hash(&mut h);
+    Some((css.len(), h.finish()))
+}
+
 /// Styles the drawer: marks `window` as a drawer (`window.drawer` and
 /// `window.<app>` in CSS) and loads the tokens, the base stylesheet,
 /// `app_css`, then the overrides. `app_style_file` is the app's own override
@@ -75,11 +111,11 @@ pub fn install(
     };
     let cfg = crate::config::Config::load();
     sync_scale_classes(window, cfg.scale);
-    let base_provider = gtk::CssProvider::new();
-    base_provider.load_from_string(&base_css_for(&cfg));
+    let base = Rc::new(TrackedCss::new());
+    base.load(&base_css_for(&cfg));
     gtk::style_context_add_provider_for_display(
         &display,
-        &base_provider,
+        &base.provider,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
     if !app_css.is_empty() {
@@ -88,22 +124,16 @@ pub fn install(
     // Generated suite theme sits between base/app CSS and user overrides,
     // so switching themes never touches ~/.config/bar-anchor/style.css.
     let mut watched_files: Vec<PathBuf> = vec![];
-    let mut overrides: Vec<(gtk::CssProvider, PathBuf)> = vec![];
-    if let Some(cfg_path) = crate::config::config_path() {
-        if let Some(parent) = cfg_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        watched_files.push(cfg_path);
-    }
+    let mut overrides: Vec<(TrackedCss, PathBuf)> = vec![];
     if let Some(theme_css) = crate::palette::theme_css_path() {
         if let Some(parent) = theme_css.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let p = gtk::CssProvider::new();
+        let p = TrackedCss::new();
         load_override(&p, &theme_css);
         gtk::style_context_add_provider_for_display(
             &display,
-            &p,
+            &p.provider,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
         );
         watched_files.push(theme_css.clone());
@@ -117,34 +147,78 @@ pub fn install(
         .flatten()
         .collect();
     for (i, f) in user_files.iter().enumerate() {
-        let p = gtk::CssProvider::new();
+        let p = TrackedCss::new();
         load_override(&p, f);
         gtk::style_context_add_provider_for_display(
             &display,
-            &p,
+            &p.provider,
             gtk::STYLE_PROVIDER_PRIORITY_USER + i as u32,
         );
         watched_files.push(f.clone());
         overrides.push((p, f.clone()));
     }
+    let overrides = Rc::new(overrides);
+    let dirty_cfg = Rc::new(Cell::new(false));
+    let dirty_overrides = Rc::new(Cell::new(false));
+    {
+        let (base, overrides, dirty_cfg, dirty_overrides) = (
+            base.clone(),
+            overrides.clone(),
+            dirty_cfg.clone(),
+            dirty_overrides.clone(),
+        );
+        window.connect_show(move |w| {
+            if dirty_cfg.replace(false) {
+                let cfg = crate::config::Config::load();
+                base.load(&base_css_for(&cfg));
+                sync_scale_classes(w, cfg.scale);
+            }
+            if dirty_overrides.replace(false) {
+                for (p, f) in overrides.iter() {
+                    load_override(p, f);
+                }
+            }
+        });
+    }
     let win = window.downgrade();
-    let monitors = crate::boot::watch_files(watched_files, move || {
-        let cfg = crate::config::Config::load();
-        base_provider.load_from_string(&base_css_for(&cfg));
-        if let Some(w) = win.upgrade() {
+    crate::boot::watch_config(move |cfg| {
+        let Some(w) = win.upgrade() else {
+            return false;
+        };
+        if w.is_visible() {
+            base.load(&base_css_for(cfg));
             sync_scale_classes(&w, cfg.scale);
+        } else {
+            dirty_cfg.set(true);
         }
-        for (p, f) in &overrides {
-            load_override(p, f);
-        }
+        true
     });
-    WATCHES.with(|w| w.borrow_mut().extend(monitors));
+    if !watched_files.is_empty() {
+        let win = window.downgrade();
+        let monitors = crate::boot::watch_files(watched_files, move || {
+            let Some(w) = win.upgrade() else {
+                return;
+            };
+            if w.is_visible() {
+                for (p, f) in overrides.iter() {
+                    load_override(p, f);
+                }
+            } else {
+                dirty_overrides.set(true);
+            }
+        });
+        WATCHES.with(|w| w.borrow_mut().extend(monitors));
+    }
 }
 
-fn load_override(p: &gtk::CssProvider, f: &std::path::Path) {
+fn load_override(p: &TrackedCss, f: &std::path::Path) {
     match std::fs::read_to_string(f) {
-        Ok(css) => p.load_from_string(&css),
-        Err(_) => p.load_from_string(""),
+        Ok(css) => {
+            p.load(&css);
+        }
+        Err(_) => {
+            p.load("");
+        }
     }
 }
 
@@ -180,34 +254,38 @@ impl Ink {
     /// `@define-color` overrides from code.
     #[allow(deprecated)]
     pub fn of(w: &impl IsA<gtk::Widget>) -> Self {
-        let fb = crate::palette::active();
+        let mut fb: Option<crate::palette::Palette> = None;
         let ctx = w.as_ref().style_context();
-        let get = |name: &str, fallback: crate::palette::Rgb| {
-            ctx.lookup_color(name)
-                .map(|c| (c.red() as f64, c.green() as f64, c.blue() as f64))
-                .unwrap_or_else(|| crate::palette::unit(fallback))
-        };
+        let mut get =
+            |name: &str, fallback: fn(&crate::palette::Palette) -> crate::palette::Rgb| {
+                ctx.lookup_color(name)
+                    .map(|c| (c.red() as f64, c.green() as f64, c.blue() as f64))
+                    .unwrap_or_else(|| {
+                        let pal = fb.get_or_insert_with(crate::palette::active);
+                        crate::palette::unit(fallback(pal))
+                    })
+            };
         Self {
-            panel: get("ba_panel", fb.panel),
-            border: get("ba_border", fb.border),
-            tile: get("ba_tile", fb.tile),
-            tile_hover: get("ba_tile_hover", fb.tile_hover),
-            menu: get("ba_menu", fb.menu),
-            well: get("ba_well", fb.well),
-            track: get("ba_track", fb.track),
-            fg: get("ba_fg", fb.fg),
-            bright: get("ba_bright", fb.bright),
-            dim: get("ba_dim", fb.dim),
-            ink: get("ba_ink", fb.ink),
-            accent: get("ba_accent", fb.accent),
-            go: get("ba_go", fb.go),
-            caution: get("ba_caution", fb.caution),
-            burn: get("ba_burn", fb.burn),
-            stop: get("ba_stop", fb.stop),
-            frost: get("ba_frost", fb.frost),
-            violet: get("ba_violet", fb.violet),
-            idle: get("ba_idle", fb.idle),
-            hint: get("ba_hint", fb.hint),
+            panel: get("ba_panel", |p| p.panel),
+            border: get("ba_border", |p| p.border),
+            tile: get("ba_tile", |p| p.tile),
+            tile_hover: get("ba_tile_hover", |p| p.tile_hover),
+            menu: get("ba_menu", |p| p.menu),
+            well: get("ba_well", |p| p.well),
+            track: get("ba_track", |p| p.track),
+            fg: get("ba_fg", |p| p.fg),
+            bright: get("ba_bright", |p| p.bright),
+            dim: get("ba_dim", |p| p.dim),
+            ink: get("ba_ink", |p| p.ink),
+            accent: get("ba_accent", |p| p.accent),
+            go: get("ba_go", |p| p.go),
+            caution: get("ba_caution", |p| p.caution),
+            burn: get("ba_burn", |p| p.burn),
+            stop: get("ba_stop", |p| p.stop),
+            frost: get("ba_frost", |p| p.frost),
+            violet: get("ba_violet", |p| p.violet),
+            idle: get("ba_idle", |p| p.idle),
+            hint: get("ba_hint", |p| p.hint),
         }
     }
 

@@ -108,6 +108,7 @@ mod imp {
         /// Closing uses a quick ease instead of the spring.
         pub closing: Cell<Option<(i64, f64)>>,
         pub on_done: RefCell<Option<OnDone>>,
+        pub fallback: RefCell<Option<glib::SourceId>>,
     }
 
     impl Default for Spring {
@@ -124,6 +125,7 @@ mod imp {
                 ticking: Cell::new(false),
                 closing: Cell::new(None),
                 on_done: RefCell::new(None),
+                fallback: RefCell::new(None),
             }
         }
     }
@@ -141,6 +143,7 @@ mod imp {
 
     impl ObjectImpl for Spring {
         fn dispose(&self) {
+            self.cancel_fallback();
             while let Some(child) = self.obj().first_child() {
                 child.unparent();
             }
@@ -177,6 +180,12 @@ mod imp {
     }
 
     impl Spring {
+        pub(super) fn cancel_fallback(&self) {
+            if let Some(id) = self.fallback.borrow_mut().take() {
+                id.remove();
+            }
+        }
+
         /// The part of the child that shows at progress `p`: the rectangle it
         /// would cover scaled around the origin, so it opens out of the click
         /// point. The shadow comes in as it finishes.
@@ -244,7 +253,10 @@ impl Spring {
     /// Runs the open motion from nothing, optionally after a delay.
     pub fn play_in(&self, delay_ms: u32) {
         let imp = self.imp();
+        imp.cancel_fallback();
+        imp.on_done.borrow_mut().take();
         if !animations_enabled() {
+            imp.closing.set(None);
             imp.progress.set(1.0);
             self.queue_draw();
             return;
@@ -263,7 +275,9 @@ impl Spring {
     /// Runs a quick ease out, then calls `done`.
     pub fn play_out(&self, done: impl Fn() + 'static) {
         let imp = self.imp();
+        imp.cancel_fallback();
         if !animations_enabled() {
+            imp.on_done.borrow_mut().take();
             imp.progress.set(1.0);
             done();
             return;
@@ -274,9 +288,11 @@ impl Spring {
         // Without frame callbacks (outputs asleep, surface occluded) the
         // ease never runs; finish anyway so the drawer always closes.
         let weak = self.downgrade();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
+        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
             let Some(w) = weak.upgrade() else { return };
             let imp = w.imp();
+            // Already firing; clear handle without calling remove().
+            imp.fallback.borrow_mut().take();
             let pending = imp.on_done.borrow_mut().take();
             if let Some(done) = pending {
                 imp.closing.set(None);
@@ -286,11 +302,14 @@ impl Spring {
                 done();
             }
         });
+        *imp.fallback.borrow_mut() = Some(id);
     }
 
     /// Jumps to the end of whatever motion is running.
     pub fn settle(&self) {
         let imp = self.imp();
+        imp.cancel_fallback();
+        imp.on_done.borrow_mut().take();
         imp.progress.set(1.0);
         imp.velocity.set(0.0);
         imp.closing.set(None);
@@ -323,6 +342,7 @@ impl Spring {
                 if k >= 1.0 {
                     imp.closing.set(None);
                     imp.ticking.set(false);
+                    imp.cancel_fallback();
                     if let Some(done) = imp.on_done.borrow_mut().take() {
                         done();
                     }

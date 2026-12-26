@@ -16,7 +16,6 @@
 //! ```
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -32,18 +31,25 @@ pub enum Link<E> {
     Down,
 }
 
-/// How long to wait between attempts.
+/// How long to wait before the first retry.
 pub const RETRY: Duration = Duration::from_millis(800);
 
+/// Maximum delay between retry attempts.
+const MAX_RETRY: Duration = Duration::from_secs(10);
+
+fn next_retry(current: Duration) -> Duration {
+    current.saturating_mul(2).min(MAX_RETRY)
+}
+
 /// Connects to a Unix socket and writes `hello` (one line, the
-/// subscription request) to it.
+/// subscription request) to it within the IPC timeout.
 pub fn connect_unix(sock: &Path, hello: &str) -> std::io::Result<Box<dyn BufRead + Send>> {
-    let mut s = UnixStream::connect(sock)?;
+    let mut s = crate::ipc::Timed::connect(sock, crate::ipc::TIMEOUT)?;
     s.write_all(hello.as_bytes())?;
     if !hello.ends_with('\n') {
         s.write_all(b"\n")?;
     }
-    Ok(Box::new(BufReader::new(s)))
+    Ok(Box::new(BufReader::new(s.into_stream()?)))
 }
 
 /// Follows the daemon on a thread: `connect` opens a subscription, `parse`
@@ -56,8 +62,10 @@ pub fn follow<E: Send + 'static>(
     send: impl Fn(Link<E>) -> bool + Send + 'static,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
+        let mut delay = RETRY;
         loop {
             if let Ok(reader) = connect() {
+                delay = RETRY;
                 if !send(Link::Up) {
                     return;
                 }
@@ -86,8 +94,11 @@ pub fn follow<E: Send + 'static>(
                 if !send(Link::Down) {
                     return;
                 }
+                std::thread::sleep(delay);
+                continue;
             }
-            std::thread::sleep(RETRY);
+            std::thread::sleep(delay);
+            delay = next_retry(delay);
         }
     })
 }
@@ -133,5 +144,27 @@ mod tests {
             vec![Up, Event(0), Event(10), Down, Up, Event(1), Event(11), Down]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retry_backoff_doubles_and_caps_at_10s() {
+        let mut d = RETRY;
+        let mut seen = vec![d];
+        for _ in 0..6 {
+            d = next_retry(d);
+            seen.push(d);
+        }
+        assert_eq!(
+            seen,
+            vec![
+                Duration::from_millis(800),
+                Duration::from_millis(1600),
+                Duration::from_millis(3200),
+                Duration::from_millis(6400),
+                Duration::from_secs(10),
+                Duration::from_secs(10),
+                Duration::from_secs(10),
+            ]
+        );
     }
 }
