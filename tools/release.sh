@@ -1,25 +1,34 @@
 #!/usr/bin/env bash
 # Shared local release builder for Lamproom Rust apps.
 #
-# Reads release.toml in the current repo root and builds on this workstation:
-#   - x86_64-unknown-linux-gnu inside lamproom-builder:ubuntu-24.04 (glibc 2.39)
-#   - x86_64-unknown-linux-musl natively when musl_bins is set
+# Reads release.toml in the current repo root and builds:
+#   - x86_64-unknown-linux-gnu in the shared builder image (Ubuntu 24.04, glibc 2.39)
+#   - x86_64-unknown-linux-musl when musl_bins is set
 #   - x86_64-pc-windows-msvc via cargo-xwin when windows_bins is set
 #
+# The checks and each build step are heavy jobs handed to lowprio from the
+# release's worktree, so a repo whose .yard.toml has a [remote] table runs
+# them on a Switchyard place (hoarfrost) in its docker/yard.Dockerfile, a
+# copy of tools/yard.Dockerfile, and here only when the places are full or
+# down. tools/release-build.sh is each build step; its results come back
+# through [remote].outputs (.yard-out). Publishing, the pkgbuild and the
+# install stay on this workstation.
+#
 # macOS and aarch64 Linux are compiled from source by users on those platforms.
+# A dry run builds the version's tag when there is one; --head builds HEAD
+# instead (what the next tag would be).
 #
 # Usage:
-#   release.sh [--dry-run] [--rebuild-image] [--skip-tests] [--no-pkgbuild] [--no-install] [vX.Y.Z]
+#   release.sh [--dry-run [--head]] [--skip-tests] [--no-pkgbuild] [--no-install] [vX.Y.Z]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IMAGE="lamproom-builder:ubuntu-24.04"
-DOCKERFILE="$SCRIPT_DIR/Dockerfile.linux"
+DOCKERFILE="$SCRIPT_DIR/yard.Dockerfile"
 PKGBUILD_REPO="${LAMPROOM_PKGBUILDS:-$HOME/Sites/lamproom-pkgbuilds}"
 CACHE_ROOT="${LAMPROOM_BUILDER_CACHE:-/scratch/lamproom-builder}"
 
 dry_run=0
-rebuild_image=0
+from_head=0
 skip_tests=0
 no_pkgbuild=0
 no_install=0
@@ -28,12 +37,12 @@ tag_arg=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) dry_run=1 ;;
-    --rebuild-image) rebuild_image=1 ;;
+    --head) from_head=1 ;;
     --skip-tests) skip_tests=1 ;;
     --no-pkgbuild) no_pkgbuild=1 ;;
     --no-install) no_install=1 ;;
     -h|--help)
-      sed -n '2,14p' "$0"
+      sed -n '2,22p' "$0"
       exit 0
       ;;
     -*)
@@ -59,13 +68,22 @@ if [[ ! -f release.toml ]]; then
   exit 1
 fi
 
-# Run heavy commands serialized on Switchyard's main line on this machine.
+# Run a heavy command through Switchyard: on a place when the repo has
+# [remote], else serialized on this machine's main line. Stdin is /dev/null:
+# a pipe would make lowprio run it here directly.
 run_heavy() {
   if command -v lowprio >/dev/null 2>&1; then
-    LOWPRIO_HERE=1 lowprio "$@"
+    lowprio "$@" </dev/null
   else
-    "$@"
+    "$@" </dev/null
   fi
+}
+
+# A release build step asks for its memory outright: all three share one exec
+# name, and a glibc step that ran here (Docker's client, a few MB) would
+# otherwise teach Switchyard a cap that kills the next step's rustc.
+run_build() {
+  LOWPRIO_MEM="${LOWPRIO_MEM:-12G}" run_heavy "$@"
 }
 
 # Parse release.toml + Cargo.toml + origin remote slug.
@@ -142,6 +160,10 @@ PY
 )"
 
 TAG="${tag_arg:-v$VERSION}"
+if (( from_head && ! dry_run )); then
+  echo "error: --head is for --dry-run only" >&2
+  exit 2
+fi
 if [[ $TAG != "v$VERSION" ]]; then
   echo "error: tag is $TAG but Cargo.toml says $VERSION" >&2
   exit 1
@@ -202,7 +224,9 @@ fi
 
 # Resolve tag without ever overwriting an existing tag.
 created_tag=0
-if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1; then
+if (( from_head )); then
+  REF="HEAD"
+elif git rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1; then
   REF="$TAG"
 elif [[ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]]; then
   git fetch origin "refs/tags/$TAG:refs/tags/$TAG"
@@ -259,164 +283,64 @@ if (( ! skip_tests )); then
   )
 fi
 
-# Ensure Docker builder image exists.
-if (( rebuild_image )) || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  echo "==> Building Docker image $IMAGE"
-  run_heavy docker build -t "$IMAGE" -f "$DOCKERFILE" "$SCRIPT_DIR"
+# The build steps run tools/release-build.sh in the worktree, with this
+# release's settings beside it.
+cp "$SCRIPT_DIR/release-build.sh" "$SRC_DIR/.lamproom-release.sh"
+LOCAL_DOCKERFILE="$DOCKERFILE"
+LOCAL_CACHE="$CACHE_ROOT"
+declare -p NAME VERSION BINS BUILD_ARGS INCLUDE LINUX_INCLUDE PACKAGE_SCRIPT \
+  MUSL_BINS MUSL_BUILD_ARGS WINDOWS_BINS WINDOWS_BUILD_ARGS LOCAL_DOCKERFILE LOCAL_CACHE \
+  >"$SRC_DIR/.lamproom-release.env"
+OUT_DIR="$SRC_DIR/.yard-out"
+
+# 1) Build Linux x86_64-unknown-linux-gnu in the builder image.
+echo "==> Building Linux x86_64-unknown-linux-gnu in the builder image"
+(cd "$SRC_DIR" && run_build bash .lamproom-release.sh linux-gnu)
+mv "$OUT_DIR/${NAME}-x86_64-unknown-linux-gnu.tar.gz" "$ARTIFACTS/"
+
+# 2) Optional static Linux musl build.
+if (( ${#MUSL_BINS[@]} > 0 )); then
+  echo "==> Building static x86_64-unknown-linux-musl"
+  (cd "$SRC_DIR" && run_build bash .lamproom-release.sh musl)
+  musl_dir="${NAME}-x86_64-unknown-linux-musl"
+  for b in "${MUSL_BINS[@]}"; do
+    out="$("$OUT_DIR/$musl_dir/$b" --version 2>&1 | head -n 1)"
+    echo "  smoke (musl, here): $b --version -> $out"
+    if [[ " $out " != *" $VERSION "* ]]; then
+      echo "error: musl $b reported '$out', expected version $VERSION" >&2
+      exit 1
+    fi
+  done
+  tar -czf "$ARTIFACTS/$musl_dir.tar.gz" -C "$OUT_DIR" "$musl_dir"
+  (cd "$ARTIFACTS" && sha256sum "$musl_dir.tar.gz" > "$musl_dir.tar.gz.sha256")
 fi
 
-CARGO_CACHE="$CACHE_ROOT/cargo"
-TARGET_CACHE="$CACHE_ROOT/target/$NAME"
-mkdir -p "$CARGO_CACHE" "$TARGET_CACHE"
-
-# 1) Build Linux x86_64-unknown-linux-gnu inside Ubuntu 24.04 Docker image.
-echo "==> Building Linux x86_64-unknown-linux-gnu in $IMAGE"
-CONTAINER_BINS="${BINS[*]}"
-CONTAINER_BUILD_ARGS=""
-(( ${#BUILD_ARGS[@]} > 0 )) && CONTAINER_BUILD_ARGS="$(printf '%q ' "${BUILD_ARGS[@]}")"
-CONTAINER_INCLUDE=""
-(( ${#INCLUDE[@]} > 0 )) && CONTAINER_INCLUDE="$(printf '%q ' "${INCLUDE[@]}")"
-CONTAINER_LINUX_INCLUDE=""
-(( ${#LINUX_INCLUDE[@]} > 0 )) && CONTAINER_LINUX_INCLUDE="$(printf '%q ' "${LINUX_INCLUDE[@]}")"
-
-run_heavy docker run --rm \
-  --user "$(id -u):$(id -g)" \
-  -v "$SRC_DIR:/work" \
-  -v "$ARTIFACTS:/artifacts" \
-  -v "$CARGO_CACHE:/cargo" \
-  -v "$TARGET_CACHE:/target" \
-  -w /work \
-  -e CARGO_HOME=/cargo \
-  -e CARGO_TARGET_DIR=/target \
-  -e HOME=/tmp \
-  -e NAME="$NAME" \
-  -e VERSION="$VERSION" \
-  -e TARGET="x86_64-unknown-linux-gnu" \
-  -e BINS="$CONTAINER_BINS" \
-  -e BUILD_ARGS_STR="$CONTAINER_BUILD_ARGS" \
-  -e INCLUDE_STR="$CONTAINER_INCLUDE" \
-  -e LINUX_INCLUDE_STR="$CONTAINER_LINUX_INCLUDE" \
-  -e PACKAGE_SCRIPT="$PACKAGE_SCRIPT" \
-  "$IMAGE" bash -euo pipefail -c '
-    eval "build_args=($BUILD_ARGS_STR)"
-    eval "include=($INCLUDE_STR)"
-    eval "linux_include=($LINUX_INCLUDE_STR)"
-    cargo build --release --locked --target "$TARGET" "${build_args[@]}"
-    OUT="/target/$TARGET/release"
-    DIST="/tmp/dist-$TARGET"
-    rm -rf "$DIST"
-    mkdir -p "$DIST"
-    for b in $BINS; do
-      cp "$OUT/$b" "$DIST/"
-    done
-    cp README.md LICENSE "$DIST/"
-    shopt -s nullglob
-    for pat in "${include[@]}" "${linux_include[@]}"; do
-      matched=($pat)
-      if (( ${#matched[@]} == 0 )); then
-        echo "error: include pattern matched nothing: $pat" >&2
-        exit 1
-      fi
-      for p in "${matched[@]}"; do
-        cp -r "$p" "$DIST/"
-      done
-    done
-    shopt -u nullglob
-    if [[ -n $PACKAGE_SCRIPT ]]; then
-      TARGET="$TARGET" OUT="$OUT" DIST="$DIST" VERSION="$VERSION" bash -euo pipefail -c "$PACKAGE_SCRIPT"
-    fi
-    # Smoke-test every binary inside the container.
-    for b in $BINS; do
-      ldd_out="$(ldd "$DIST/$b" 2>&1 || true)"
-      if grep -Fq "not found" <<<"$ldd_out"; then
-        echo "error: $b has missing shared libraries:" >&2
-        printf '%s\n' "$ldd_out" >&2
-        exit 1
-      fi
+# 3) Optional Windows x86_64-pc-windows-msvc build via cargo-xwin, smoke-tested
+# under wine here.
+if (( ${#WINDOWS_BINS[@]} > 0 )); then
+  echo "==> Building Windows x86_64-pc-windows-msvc via cargo-xwin"
+  (cd "$SRC_DIR" && run_build bash .lamproom-release.sh windows)
+  dist="$OUT_DIR/dist-win"
+  if command -v wine >/dev/null 2>&1; then
+    for b in "${WINDOWS_BINS[@]}"; do
       case "$b" in
-        *-board|*-bar|*-tray|*-dialog) ;;
+        *-tray|*-board|*-bar|*-dialog) ;;
         *)
-          out="$("$DIST/$b" --version 2>&1 | head -n 1)"
-          echo "  smoke: $b --version -> $out"
+          out="$(WINEDEBUG=-all wine "$dist/${b}.exe" --version 2>/dev/null | tr -d '\r' | head -n 1)"
+          echo "  smoke (wine): ${b}.exe --version -> $out"
           if [[ " $out " != *" $VERSION "* ]]; then
-            echo "error: $b reported '\''$out'\'', expected version $VERSION" >&2
+            echo "error: windows ${b}.exe reported '$out', expected version $VERSION" >&2
             exit 1
           fi
           ;;
       esac
     done
-    tar -czf "/artifacts/${NAME}-${TARGET}.tar.gz" -C "$DIST" .
-  '
-
-# 2) Optional static Linux musl build (native on host).
-if (( ${#MUSL_BINS[@]} > 0 )); then
-  echo "==> Building static x86_64-unknown-linux-musl"
-  (
-    cd "$SRC_DIR"
-    run_heavy cargo build --release --locked --target x86_64-unknown-linux-musl "${MUSL_BUILD_ARGS[@]}"
-    dist="$WORK_ROOT/${NAME}-x86_64-unknown-linux-musl"
-    rm -rf "$dist"
-    mkdir -p "$dist"
-    for b in "${MUSL_BINS[@]}"; do
-      cp "target/x86_64-unknown-linux-musl/release/$b" "$dist/"
-      out="$("$dist/$b" --version 2>&1 | head -n 1)"
-      echo "  smoke (musl): $b --version -> $out"
-      if [[ " $out " != *" $VERSION "* ]]; then
-        echo "error: musl $b reported '$out', expected version $VERSION" >&2
-        exit 1
-      fi
-    done
-    tar -czf "$ARTIFACTS/${NAME}-x86_64-unknown-linux-musl.tar.gz" -C "$WORK_ROOT" "${NAME}-x86_64-unknown-linux-musl"
-    (cd "$ARTIFACTS" && sha256sum "${NAME}-x86_64-unknown-linux-musl.tar.gz" > "${NAME}-x86_64-unknown-linux-musl.tar.gz.sha256")
-  )
-fi
-
-# 3) Optional Windows x86_64-pc-windows-msvc build via cargo-xwin.
-if (( ${#WINDOWS_BINS[@]} > 0 )); then
-  echo "==> Building Windows x86_64-pc-windows-msvc via cargo-xwin"
-  (
-    cd "$SRC_DIR"
-    run_heavy cargo xwin build --release --locked --target x86_64-pc-windows-msvc "${WINDOWS_BUILD_ARGS[@]}"
-    dist="$WORK_ROOT/dist-win"
-    rm -rf "$dist"
-    mkdir -p "$dist"
-    for b in "${WINDOWS_BINS[@]}"; do
-      cp "target/x86_64-pc-windows-msvc/release/${b}.exe" "$dist/"
-    done
-    cp README.md LICENSE "$dist/"
-    shopt -s nullglob
-    for pat in "${INCLUDE[@]}"; do
-      matched=($pat)
-      if (( ${#matched[@]} == 0 )); then
-        echo "error: windows include pattern matched nothing: $pat" >&2
-        exit 1
-      fi
-      for p in "${matched[@]}"; do
-        cp -r "$p" "$dist/"
-      done
-    done
-    shopt -u nullglob
-    if command -v wine >/dev/null 2>&1; then
-      for b in "${WINDOWS_BINS[@]}"; do
-        case "$b" in
-          *-tray|*-board|*-bar|*-dialog) ;;
-          *)
-            out="$(WINEDEBUG=-all wine "$dist/${b}.exe" --version 2>/dev/null | tr -d '\r' | head -n 1)"
-            echo "  smoke (wine): ${b}.exe --version -> $out"
-            if [[ " $out " != *" $VERSION "* ]]; then
-              echo "error: windows ${b}.exe reported '$out', expected version $VERSION" >&2
-              exit 1
-            fi
-            ;;
-        esac
-      done
-    fi
-    if [[ $WINDOWS_ARCHIVE == "zip" ]]; then
-      (cd "$dist" && 7z a -bd "$ARTIFACTS/${NAME}-x86_64-pc-windows-msvc.zip" . >/dev/null)
-    else
-      tar -czf "$ARTIFACTS/${NAME}-x86_64-pc-windows-msvc.tar.gz" -C "$dist" .
-    fi
-  )
+  fi
+  if [[ $WINDOWS_ARCHIVE == "zip" ]]; then
+    (cd "$dist" && 7z a -bd "$ARTIFACTS/${NAME}-x86_64-pc-windows-msvc.zip" . >/dev/null)
+  else
+    tar -czf "$ARTIFACTS/${NAME}-x86_64-pc-windows-msvc.tar.gz" -C "$dist" .
+  fi
 fi
 
 # 4) Checksums (main archives only, excluding .sha256 sidecars).
@@ -481,7 +405,8 @@ if (( ! no_pkgbuild )) && [[ -n $PKGBUILD_NAME ]]; then
       cd "$PKGBUILD_REPO"
       ./update.py "$PKGBUILD_NAME"
       ./update.py --check
-      run_heavy tools/build.sh "$pkg_dir"
+      # Light (makepkg of a -bin package), and it must run on Arch here.
+      tools/build.sh "$pkg_dir"
       if ! git diff --quiet -- versions.json "$pkg_dir"; then
         git add versions.json "$pkg_dir"
         git commit -m "build: ${PKGBUILD_NAME} ${old_ver} -> ${VERSION}"

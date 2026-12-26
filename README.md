@@ -177,11 +177,19 @@ systemctl says why.
 
 All Lamproom Rust apps build and publish releases locally from a Linux workstation instead of running GitHub Actions CI or release workflows. Prebuilt archives ship for `x86_64-unknown-linux-gnu` (built in Ubuntu 24.04 Docker for glibc 2.39 compatibility), optional static `x86_64-unknown-linux-musl`, and optional `x86_64-pc-windows-msvc` (cross-compiled via `cargo-xwin`). macOS and `aarch64` Linux users compile from source.
 
-- `tools/Dockerfile.linux` builds the shared `lamproom-builder:ubuntu-24.04` image with GTK 4, `gtk4-layer-shell` v1.3.0 (pinned commit `1c963c51514581c41b9bdae08cdf69171265cdda`), PipeWire, libclang, potrace, Vulkan drivers, and Rust stable.
-- `tools/release.sh` reads `release.toml` at an app's repo root, validates tags and optional `extra_version_checks`, runs `fmt`/`clippy`/`test`/`cargo deny` on a clean detached worktree, builds and smoke-tests the release archives, writes `SHA256SUMS`, pushes the tag and runs `gh release create`, executes any `post_release` command, updates `Lamproom/pkgbuilds`, and installs the new package locally.
+- `tools/yard.Dockerfile` is the shared builder (Ubuntu 24.04): GTK 4, `gtk4-layer-shell` v1.3.0 (pinned commit `1c963c51514581c41b9bdae08cdf69171265cdda`), PipeWire, libclang, potrace, Vulkan drivers, mingw-w64, musl, wine, and Rust 1.101.0 with clippy, rustfmt, the Windows, macOS and musl targets, `cargo-deny` and `cargo-xwin`. Each app copies it verbatim to `docker/yard.Dockerfile`, which its `.yard.toml` `[remote]` table names, so its heavy jobs run in it on a Switchyard place (hoarfrost), here only when the place is full or down.
+- `tools/release.sh` reads `release.toml` at an app's repo root, validates tags and optional `extra_version_checks`, runs `fmt`/`clippy`/`test`/`cargo deny` on a clean detached worktree, builds and smoke-tests the release archives, writes `SHA256SUMS`, pushes the tag and runs `gh release create`, executes any `post_release` command, updates `Lamproom/pkgbuilds`, and installs the new package locally. The checks and the build steps (`tools/release-build.sh`) go through `lowprio`, so they run on the app's place and bring their archives back through `[remote].outputs` (`.yard-out`); a glibc build that lands here runs in the same image under Docker. Publishing, the pkgbuild and the install stay on this workstation.
 
 ```sh
-~/Sites/bar-anchor/tools/release.sh [--dry-run] [--rebuild-image] [--skip-tests] [--no-pkgbuild] [--no-install] [vX.Y.Z]
+~/Sites/bar-anchor/tools/release.sh [--dry-run] [--skip-tests] [--no-pkgbuild] [--no-install] [vX.Y.Z]
+```
+
+An app opts in to the place with:
+
+```sh
+mkdir -p docker && cp ../bar-anchor/tools/yard.Dockerfile docker/yard.Dockerfile
+cp ../bar-anchor/.yard.toml .yard.toml   # then keep only its [remote] table
+printf '/.yard-cargo\n/.yard-out\n' >> .gitignore
 ```
 
 ## The pre-push hook
