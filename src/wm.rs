@@ -8,7 +8,7 @@
 use crate::{hypr, niri, sway};
 use serde::{Deserialize, Serialize};
 #[cfg(any(unix, test))]
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
@@ -512,7 +512,7 @@ pub fn move_window(target: &WindowTarget, workspace: &WorkspaceRef, follow: bool
             }
             Compositor::Niri => {
                 let wid = parse_numeric_id(&id, "niri window id")?;
-                let reference = niri_workspace_ref(workspace)?;
+                let reference = niri_resolve_workspace_ref(&sock, workspace)?;
                 niri_act(
                     &sock,
                     &serde_json::json!({
@@ -555,7 +555,7 @@ pub fn switch_workspace(workspace: &WorkspaceRef) -> Result<()> {
                 sway_cmd(&sock, &format!("workspace {ws_arg}"))
             }
             Compositor::Niri => {
-                let reference = niri_workspace_ref(workspace)?;
+                let reference = niri_resolve_workspace_ref(&sock, workspace)?;
                 niri_act(
                     &sock,
                     &serde_json::json!({
@@ -868,7 +868,7 @@ fn sway_workspace_arg(ws: &WorkspaceRef) -> String {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, test))]
 fn niri_workspace_ref(ws: &WorkspaceRef) -> Result<serde_json::Value> {
     match ws {
         WorkspaceRef::Id(id) => {
@@ -879,6 +879,20 @@ fn niri_workspace_ref(ws: &WorkspaceRef) -> Result<serde_json::Value> {
         }
         WorkspaceRef::Name(name) => Ok(serde_json::json!({ "Name": name.trim() })),
     }
+}
+
+#[cfg(unix)]
+fn niri_resolve_workspace_ref(sock: &Path, ws: &WorkspaceRef) -> Result<serde_json::Value> {
+    if matches!(ws, WorkspaceRef::Name(_)) {
+        return niri_workspace_ref(ws);
+    }
+    let Ok(json) = niri_q(sock, "Workspaces") else {
+        return niri_workspace_ref(ws);
+    };
+    let Ok(raw_ws) = parsers::parse_niri_raw_workspaces(&json) else {
+        return niri_workspace_ref(ws);
+    };
+    parsers::resolve_niri_workspace_ref_from(ws, &raw_ws)
 }
 
 // ---------------------------------------------------------------- Hyprland
@@ -1560,7 +1574,7 @@ mod parsers {
     }
 
     #[derive(Debug, Deserialize)]
-    struct NiriWorkspace {
+    pub(super) struct NiriWorkspace {
         id: u64,
         #[serde(default)]
         idx: i64,
@@ -1658,6 +1672,90 @@ mod parsers {
             .is_ok_and(|w| w.and_then(|w| w.workspace_id).is_some())
     }
 
+    #[cfg(any(unix, test))]
+    pub(super) fn parse_niri_raw_workspaces(workspaces_json: &str) -> Result<Vec<NiriWorkspace>> {
+        niri_ok_field(workspaces_json, "Workspaces")
+    }
+
+    /// Assigns collision-free global integer ids to niri workspaces across all outputs.
+    ///
+    /// Workspaces whose trimmed name parses as a positive integer keep that number
+    /// regardless of declaration order or per-output `idx`. Remaining workspaces
+    /// (unnamed or non-numeric names) prefer `idx.max(1)` when free and otherwise
+    /// receive the next unused integer above the highest id assigned so far.
+    pub(super) fn resolve_niri_workspace_ids(raw_ws: &[NiriWorkspace]) -> BTreeMap<u64, i64> {
+        let mut used: BTreeSet<i64> = BTreeSet::new();
+        let mut out: BTreeMap<u64, i64> = BTreeMap::new();
+        let mut rest: Vec<&NiriWorkspace> = Vec::new();
+
+        let mut ordered: Vec<&NiriWorkspace> = raw_ws.iter().collect();
+        ordered.sort_by_key(|w| (w.output.as_deref().unwrap_or(""), w.idx, w.id));
+
+        for w in ordered {
+            if let Some(n) = w
+                .name
+                .as_deref()
+                .map(str::trim)
+                .and_then(|s| s.parse::<i64>().ok())
+                .filter(|n| *n >= 1)
+                && used.insert(n)
+            {
+                out.insert(w.id, n);
+            } else {
+                rest.push(w);
+            }
+        }
+
+        for w in rest {
+            let preferred = w.idx.max(1);
+            let assigned = if used.insert(preferred) {
+                preferred
+            } else {
+                let next = used.iter().next_back().copied().unwrap_or(0) + 1;
+                used.insert(next);
+                next
+            };
+            out.insert(w.id, assigned);
+        }
+
+        out
+    }
+
+    pub(super) fn resolve_niri_workspace_ref_from(
+        ws: &WorkspaceRef,
+        raw_ws: &[NiriWorkspace],
+    ) -> Result<serde_json::Value> {
+        match ws {
+            WorkspaceRef::Name(_) => niri_workspace_ref(ws),
+            WorkspaceRef::Id(target_id) => {
+                let target_str = target_id.to_string();
+                if let Some(w) = raw_ws
+                    .iter()
+                    .find(|w| w.name.as_deref().map(str::trim) == Some(target_str.as_str()))
+                {
+                    let name = w.name.as_deref().map(str::trim).unwrap_or(&target_str);
+                    return Ok(serde_json::json!({ "Name": name }));
+                }
+                let id_map = resolve_niri_workspace_ids(raw_ws);
+                if let Some(w) = raw_ws
+                    .iter()
+                    .find(|w| id_map.get(&w.id).copied() == Some(*target_id))
+                {
+                    let outputs: BTreeSet<&str> = raw_ws
+                        .iter()
+                        .filter_map(|item| item.output.as_deref())
+                        .filter(|o| !o.is_empty())
+                        .collect();
+                    if w.idx != *target_id || outputs.len() > 1 {
+                        return Ok(serde_json::json!({ "Id": w.id }));
+                    }
+                    return niri_workspace_ref(ws);
+                }
+                niri_workspace_ref(ws)
+            }
+        }
+    }
+
     pub(crate) fn parse_niri_monitors(
         outputs_json: &str,
         workspaces_json: &str,
@@ -1665,6 +1763,7 @@ mod parsers {
         let outs: BTreeMap<String, NiriOutput> = niri_ok_field(outputs_json, "Outputs")?;
         let ws: Vec<NiriWorkspace> =
             niri_ok_field(workspaces_json, "Workspaces").unwrap_or_default();
+        let id_map = resolve_niri_workspace_ids(&ws);
         Ok(outs
             .into_values()
             .filter_map(|o| {
@@ -1673,7 +1772,7 @@ mod parsers {
                     .iter()
                     .find(|w| w.output.as_deref() == Some(o.name.as_str()) && w.is_active)
                     .map(|w| {
-                        let id = w.idx.max(1);
+                        let id = id_map.get(&w.id).copied().unwrap_or_else(|| w.idx.max(1));
                         WorkspaceTag {
                             id,
                             name: w.name.clone().unwrap_or_else(|| id.to_string()),
@@ -1705,6 +1804,7 @@ mod parsers {
     ) -> Result<Vec<Workspace>> {
         let raw_ws: Vec<NiriWorkspace> = niri_ok_field(workspaces_json, "Workspaces")?;
         let raw_wins: Vec<NiriWindow> = niri_ok_field(windows_json, "Windows").unwrap_or_default();
+        let id_map = resolve_niri_workspace_ids(&raw_ws);
         let mut counts: BTreeMap<u64, usize> = BTreeMap::new();
         let mut titles: BTreeMap<u64, (bool, String)> = BTreeMap::new();
         for win in raw_wins {
@@ -1723,11 +1823,11 @@ mod parsers {
         let mut out: Vec<Workspace> = raw_ws
             .into_iter()
             .map(|w| {
-                let idx = w.idx.max(1);
+                let id = id_map.get(&w.id).copied().unwrap_or_else(|| w.idx.max(1));
                 let last_window_title = titles.remove(&w.id).map(|(_, t)| t).unwrap_or_default();
                 Workspace {
-                    id: idx,
-                    name: w.name.unwrap_or_else(|| idx.to_string()),
+                    id,
+                    name: w.name.unwrap_or_else(|| id.to_string()),
                     monitor: w.output.unwrap_or_default(),
                     windows: counts.get(&w.id).copied().unwrap_or(0),
                     active: w.is_active,
@@ -1746,11 +1846,12 @@ mod parsers {
 
     pub(crate) fn parse_niri_active_workspace(workspaces_json: &str) -> Result<Option<Workspace>> {
         let raw_ws: Vec<NiriWorkspace> = niri_ok_field(workspaces_json, "Workspaces")?;
+        let id_map = resolve_niri_workspace_ids(&raw_ws);
         Ok(raw_ws.into_iter().find(|w| w.is_focused).map(|w| {
-            let idx = w.idx.max(1);
+            let id = id_map.get(&w.id).copied().unwrap_or_else(|| w.idx.max(1));
             Workspace {
-                id: idx,
-                name: w.name.unwrap_or_else(|| idx.to_string()),
+                id,
+                name: w.name.unwrap_or_else(|| id.to_string()),
                 monitor: w.output.unwrap_or_default(),
                 windows: 0,
                 active: w.is_active,
@@ -1767,11 +1868,14 @@ mod parsers {
     fn niri_window_to_window(
         win: NiriWindow,
         ws_map: &BTreeMap<u64, &NiriWorkspace>,
+        id_map: &BTreeMap<u64, i64>,
         out_map: &BTreeMap<String, &NiriOutput>,
         focus_history_id: Option<i64>,
     ) -> Window {
         let ws = win.workspace_id.and_then(|id| ws_map.get(&id).copied());
-        let workspace_id = ws.map_or(1, |w| w.idx.max(1));
+        let workspace_id = ws.map_or(1, |w| {
+            id_map.get(&w.id).copied().unwrap_or_else(|| w.idx.max(1))
+        });
         let workspace_name = ws
             .and_then(|w| w.name.clone())
             .unwrap_or_else(|| workspace_id.to_string());
@@ -1837,6 +1941,7 @@ mod parsers {
         let raw_ws: Vec<NiriWorkspace> = niri_ok_field(ws_json, "Workspaces").unwrap_or_default();
         let raw_outs: BTreeMap<String, NiriOutput> =
             niri_ok_field(outputs_json, "Outputs").unwrap_or_default();
+        let id_map = resolve_niri_workspace_ids(&raw_ws);
         let ws_map: BTreeMap<u64, &NiriWorkspace> = raw_ws.iter().map(|w| (w.id, w)).collect();
         let out_map: BTreeMap<String, &NiriOutput> =
             raw_outs.iter().map(|(k, v)| (k.clone(), v)).collect();
@@ -1870,7 +1975,7 @@ mod parsers {
         Ok(raw_wins
             .into_iter()
             .enumerate()
-            .map(|(i, w)| niri_window_to_window(w, &ws_map, &out_map, hist[i]))
+            .map(|(i, w)| niri_window_to_window(w, &ws_map, &id_map, &out_map, hist[i]))
             .collect())
     }
 
@@ -1880,9 +1985,16 @@ mod parsers {
             return Ok(None);
         };
         let raw_ws: Vec<NiriWorkspace> = niri_ok_field(ws_json, "Workspaces").unwrap_or_default();
+        let id_map = resolve_niri_workspace_ids(&raw_ws);
         let ws_map: BTreeMap<u64, &NiriWorkspace> = raw_ws.iter().map(|w| (w.id, w)).collect();
         let out_map = BTreeMap::new();
-        Ok(Some(niri_window_to_window(win, &ws_map, &out_map, Some(0))))
+        Ok(Some(niri_window_to_window(
+            win,
+            &ws_map,
+            &id_map,
+            &out_map,
+            Some(0),
+        )))
     }
 
     pub(crate) fn parse_niri_casts(casts_json: &str) -> Result<ScreencastStatus> {
@@ -2068,6 +2180,91 @@ mod tests {
                 compositor: Compositor::Niri,
                 reason: "this niri version does not support Casts IPC".into(),
             }
+        );
+    }
+
+    #[test]
+    fn parses_niri_dual_output_named_and_unnamed_workspaces() {
+        let outputs = r#"{"Ok":{"Outputs":{
+            "DP-3":{"name":"DP-3","logical":{"x":0,"y":0,"width":2560,"height":1440,"scale":1.0}},
+            "DP-2":{"name":"DP-2","logical":{"x":2560,"y":0,"width":2560,"height":1440,"scale":1.0}}
+        }}}"#;
+        let workspaces = r#"{"Ok":{"Workspaces":[
+            {"id":1,"idx":1,"name":"1","output":"DP-3","is_active":false,"is_focused":false,"is_urgent":false},
+            {"id":2,"idx":2,"name":"4","output":"DP-3","is_active":false,"is_focused":false,"is_urgent":false},
+            {"id":3,"idx":3,"name":"5","output":"DP-3","is_active":false,"is_focused":false,"is_urgent":false},
+            {"id":4,"idx":4,"name":"6","output":"DP-3","is_active":true,"is_focused":true,"is_urgent":false},
+            {"id":11,"idx":5,"name":null,"output":"DP-3","is_active":false,"is_focused":false,"is_urgent":false},
+            {"id":5,"idx":1,"name":"2","output":"DP-2","is_active":true,"is_focused":false,"is_urgent":false},
+            {"id":6,"idx":2,"name":"3","output":"DP-2","is_active":false,"is_focused":false,"is_urgent":false},
+            {"id":7,"idx":3,"name":"7","output":"DP-2","is_active":false,"is_focused":false,"is_urgent":false},
+            {"id":8,"idx":4,"name":"8","output":"DP-2","is_active":false,"is_focused":false,"is_urgent":false},
+            {"id":9,"idx":5,"name":"9","output":"DP-2","is_active":false,"is_focused":false,"is_urgent":false},
+            {"id":10,"idx":6,"name":"10","output":"DP-2","is_active":false,"is_focused":false,"is_urgent":false},
+            {"id":12,"idx":7,"name":null,"output":"DP-2","is_active":false,"is_focused":false,"is_urgent":false}
+        ]}}"#;
+        let windows = r#"{"Ok":{"Windows":[
+            {"id":100,"title":"Waybill","app_id":"io.github.nathanielinman.Waybill","pid":500,"workspace_id":4,"is_focused":true,"is_floating":false,"is_urgent":false},
+            {"id":101,"title":"Slack","app_id":"slack","pid":501,"workspace_id":5,"is_focused":false,"is_floating":false,"is_urgent":false}
+        ]}}"#;
+        let focused = r#"{"Ok":{"FocusedWindow":{"id":100,"title":"Waybill","app_id":"io.github.nathanielinman.Waybill","pid":500,"workspace_id":4,"is_focused":true,"is_floating":false,"is_urgent":false}}}"#;
+
+        let mons = parse_niri_monitors(outputs, workspaces).unwrap();
+        let dp3 = mons.iter().find(|m| m.name == "DP-3").unwrap();
+        let dp2 = mons.iter().find(|m| m.name == "DP-2").unwrap();
+        assert_eq!(dp3.active_workspace.as_ref().unwrap().id, 6);
+        assert_eq!(dp2.active_workspace.as_ref().unwrap().id, 2);
+
+        let ws = parse_niri_workspaces(workspaces, windows).unwrap();
+        let ids: Vec<i64> = ws.iter().map(|w| w.id).collect();
+        assert_eq!(ids, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(ws.iter().find(|w| w.id == 6).unwrap().windows, 1);
+        assert_eq!(ws.iter().find(|w| w.id == 2).unwrap().windows, 1);
+        assert_eq!(ws.iter().find(|w| w.id == 4).unwrap().windows, 0);
+
+        let active = parse_niri_active_workspace(workspaces).unwrap().unwrap();
+        assert_eq!((active.id, active.name.as_str()), (6, "6"));
+
+        let wins = parse_niri_windows(windows, workspaces, outputs).unwrap();
+        let wb = wins.iter().find(|w| w.id == "100").unwrap();
+        assert_eq!((wb.workspace_id, wb.workspace_name.as_str()), (6, "6"));
+        let sl = wins.iter().find(|w| w.id == "101").unwrap();
+        assert_eq!((sl.workspace_id, sl.workspace_name.as_str()), (2, "2"));
+
+        let aw = parse_niri_active_window(focused, workspaces)
+            .unwrap()
+            .unwrap();
+        assert_eq!((aw.workspace_id, aw.workspace_name.as_str()), (6, "6"));
+
+        let raw = parse_niri_raw_workspaces(workspaces).unwrap();
+        assert_eq!(
+            resolve_niri_workspace_ref_from(&WorkspaceRef::Id(6), &raw).unwrap(),
+            serde_json::json!({ "Name": "6" })
+        );
+        assert_eq!(
+            resolve_niri_workspace_ref_from(&WorkspaceRef::Id(2), &raw).unwrap(),
+            serde_json::json!({ "Name": "2" })
+        );
+        assert_eq!(
+            resolve_niri_workspace_ref_from(&WorkspaceRef::Id(12), &raw).unwrap(),
+            serde_json::json!({ "Id": 11 })
+        );
+
+        let unnamed_dual = r#"{"Ok":{"Workspaces":[
+            {"id":101,"idx":1,"name":null,"output":"DP-1","is_active":true,"is_focused":true,"is_urgent":false},
+            {"id":102,"idx":2,"name":null,"output":"DP-1","is_active":false,"is_focused":false,"is_urgent":false},
+            {"id":201,"idx":1,"name":null,"output":"DP-2","is_active":true,"is_focused":false,"is_urgent":false},
+            {"id":202,"idx":2,"name":null,"output":"DP-2","is_active":false,"is_focused":false,"is_urgent":false}
+        ]}}"#;
+        let raw_u = parse_niri_raw_workspaces(unnamed_dual).unwrap();
+        let map_u = resolve_niri_workspace_ids(&raw_u);
+        assert_eq!(
+            (map_u[&101], map_u[&102], map_u[&201], map_u[&202]),
+            (1, 2, 3, 4)
+        );
+        assert_eq!(
+            resolve_niri_workspace_ref_from(&WorkspaceRef::Id(3), &raw_u).unwrap(),
+            serde_json::json!({ "Id": 201 })
         );
     }
 

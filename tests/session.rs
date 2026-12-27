@@ -394,6 +394,94 @@ fn finds_its_way_by_the_environment() {
                 .any(|r| r.contains("\"FocusWorkspace\":{\"reference\":{\"Index\":1}}"))
         );
     }
+
+    // niri dual-output G9 layout: numeric workspace names map to global ids and
+    // dispatch by Name instead of per-output Index.
+    let g9_sock = dir.join("niri.wayland-1.4243.sock");
+    let g9_log = Arc::new(Mutex::new(vec![]));
+    {
+        let l = UnixListener::bind(&g9_sock).unwrap();
+        let g9_log = g9_log.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let mut buf = [0; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
+                let line = String::from_utf8_lossy(&buf[..n]).trim().to_owned();
+                g9_log.lock().unwrap().push(line.clone());
+                let raw = match line.as_str() {
+                    "\"Workspaces\"" => {
+                        r#"{"Ok":{"Workspaces":[
+                            {"id":1,"idx":1,"name":"1","output":"DP-3","is_active":false,"is_focused":false,"is_urgent":false},
+                            {"id":4,"idx":2,"name":"6","output":"DP-3","is_active":true,"is_focused":true,"is_urgent":false},
+                            {"id":5,"idx":1,"name":"2","output":"DP-2","is_active":true,"is_focused":false,"is_urgent":false},
+                            {"id":11,"idx":3,"name":null,"output":"DP-3","is_active":false,"is_focused":false,"is_urgent":false},
+                            {"id":12,"idx":2,"name":null,"output":"DP-2","is_active":false,"is_focused":false,"is_urgent":false}
+                        ]}}"#
+                    }
+                    "\"Windows\"" => {
+                        r#"{"Ok":{"Windows":[{"id":77,"title":"Waybill","app_id":"io.github.nathanielinman.Waybill","pid":500,"workspace_id":4,"is_focused":true,"is_floating":false,"is_urgent":false}]}}"#
+                    }
+                    "\"FocusedWindow\"" => {
+                        r#"{"Ok":{"FocusedWindow":{"id":77,"title":"Waybill","app_id":"io.github.nathanielinman.Waybill","pid":500,"workspace_id":4,"is_focused":true,"is_floating":false,"is_urgent":false}}}"#
+                    }
+                    "\"Outputs\"" => {
+                        r#"{"Ok":{"Outputs":{
+                            "DP-3":{"name":"DP-3","logical":{"x":0,"y":0,"width":2560,"height":1440,"scale":1.0}},
+                            "DP-2":{"name":"DP-2","logical":{"x":2560,"y":0,"width":2560,"height":1440,"scale":1.0}}
+                        }}}"#
+                    }
+                    _ => r#"{"Ok":"Handled"}"#,
+                };
+                let compact = serde_json::from_str::<serde_json::Value>(raw)
+                    .map(|v| serde_json::to_string(&v).unwrap())
+                    .unwrap();
+                let _ = s.write_all(compact.as_bytes());
+                let _ = s.write_all(b"\n");
+            }
+        });
+    }
+    set("NIRI_SOCKET", &g9_sock);
+    unset("HYPRLAND_INSTANCE_SIGNATURE");
+    assert_eq!(bar_anchor::active_workspace().unwrap().unwrap().id, 6);
+    assert_eq!(
+        bar_anchor::active_window().unwrap().unwrap().workspace_id,
+        6
+    );
+    let g9_ws: Vec<i64> = bar_anchor::workspaces()
+        .unwrap()
+        .into_iter()
+        .map(|w| w.id)
+        .collect();
+    assert_eq!(g9_ws, vec![1, 2, 3, 6, 7]);
+    bar_anchor::switch_workspace(&bar_anchor::WorkspaceRef::Id(6)).unwrap();
+    bar_anchor::move_window(
+        &bar_anchor::WindowTarget::Id("77".into()),
+        &bar_anchor::WorkspaceRef::Id(2),
+        true,
+    )
+    .unwrap();
+    bar_anchor::switch_workspace(&bar_anchor::WorkspaceRef::Id(7)).unwrap();
+    {
+        let reqs = g9_log.lock().unwrap();
+        assert!(
+            reqs.iter()
+                .any(|r| r.contains("\"FocusWorkspace\":{\"reference\":{\"Name\":\"6\"}}"))
+        );
+        assert!(reqs.iter().any(|r| {
+            r.contains("\"MoveWindowToWorkspace\"")
+                && r.contains("\"window_id\":77")
+                && r.contains("\"reference\":{\"Name\":\"2\"}")
+                && r.contains("\"focus\":true")
+        }));
+        assert!(
+            reqs.iter()
+                .any(|r| r.contains("\"FocusWorkspace\":{\"reference\":{\"Id\":12}}"))
+        );
+    }
     unset("NIRI_SOCKET");
     set("HYPRLAND_INSTANCE_SIGNATURE", "live");
 
