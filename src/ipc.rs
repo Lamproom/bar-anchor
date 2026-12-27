@@ -71,9 +71,34 @@ pub(crate) fn answers(path: &Path) -> bool {
     Timed::connect(path, TIMEOUT).is_ok()
 }
 
-/// Whether an exchange failed because the peer went away in the middle of it,
-/// as a compositor told to exit may.
-pub(crate) fn hung_up(e: &anyhow::Error) -> bool {
+/// Sends a request that may end the peer, as a compositor told to exit, and
+/// has `read` take the reply. `None` when the peer went away instead of
+/// replying; not being able to connect or to send all of it is an error,
+/// since the peer was then never asked.
+pub(crate) fn last_request<T>(
+    path: &Path,
+    request: &[u8],
+    read: impl FnOnce(Timed) -> anyhow::Result<T>,
+) -> anyhow::Result<Option<T>> {
+    last_request_on(Timed::connect(path, TIMEOUT)?, request, read)
+}
+
+fn last_request_on<T>(
+    mut s: Timed,
+    request: &[u8],
+    read: impl FnOnce(Timed) -> anyhow::Result<T>,
+) -> anyhow::Result<Option<T>> {
+    s.write_all(request)?;
+    s.flush()?;
+    match read(s) {
+        Ok(reply) => Ok(Some(reply)),
+        Err(e) if hung_up(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether reading a reply failed because the peer went away.
+fn hung_up(e: &anyhow::Error) -> bool {
     e.downcast_ref::<Error>().is_some_and(|e| {
         matches!(
             e.kind(),
@@ -159,6 +184,46 @@ mod tests {
             ErrorKind::WouldBlock | ErrorKind::TimedOut
         ));
         assert!(start.elapsed() < Duration::from_millis(1500));
+    }
+
+    fn read_four(mut s: Timed) -> anyhow::Result<[u8; 4]> {
+        let mut buf = [0; 4];
+        s.read_exact(&mut buf)?;
+        Ok(buf)
+    }
+
+    #[test]
+    fn a_last_request_that_was_not_sent_is_an_error() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        drop(theirs);
+        let e = last_request_on(Timed::new(ours, TIMEOUT), b"exit", read_four).unwrap_err();
+        // The kind of error that means success once the request is out.
+        assert!(hung_up(&e), "{e:#}");
+    }
+
+    #[test]
+    fn a_last_request_may_go_unanswered() {
+        // What the peer sends before it goes away.
+        for (reply, want) in [
+            (&b"done"[..], Some(*b"done")),
+            (&b"do"[..], None),
+            (&b""[..], None),
+        ] {
+            let (ours, mut theirs) = UnixStream::pair().unwrap();
+            let t = std::thread::spawn(move || {
+                let mut asked = [0; 4];
+                theirs.read_exact(&mut asked).unwrap();
+                theirs.write_all(reply).unwrap();
+                asked
+            });
+            let got = last_request_on(Timed::new(ours, TIMEOUT), b"exit", read_four).unwrap();
+            assert_eq!(got, want);
+            assert_eq!(&t.join().unwrap(), b"exit");
+        }
+        // A peer that hears the request and says nothing has not gone away.
+        let (ours, _theirs) = UnixStream::pair().unwrap();
+        let quiet = Timed::new(ours, Duration::from_millis(50));
+        assert!(last_request_on(quiet, b"exit", read_four).is_err());
     }
 
     #[test]

@@ -64,14 +64,25 @@ pub(crate) fn query_at(path: &std::path::Path, kind: u32) -> Result<String> {
 
 #[cfg(unix)]
 pub(crate) fn send_at(path: &std::path::Path, kind: u32, payload: &[u8]) -> Result<String> {
+    let msg = message(kind, payload)?;
     let mut s = crate::ipc::Timed::connect(path, crate::ipc::TIMEOUT)?;
+    s.write_all(&msg)?;
+    read_reply(s)
+}
+
+#[cfg(unix)]
+fn message(kind: u32, payload: &[u8]) -> Result<Vec<u8>> {
     let len = u32::try_from(payload.len()).map_err(|_| anyhow!("sway payload too large"))?;
     let mut msg = Vec::with_capacity(14 + payload.len());
     msg.extend_from_slice(MAGIC);
     msg.extend_from_slice(&len.to_ne_bytes());
     msg.extend_from_slice(&kind.to_ne_bytes());
     msg.extend_from_slice(payload);
-    s.write_all(&msg)?;
+    Ok(msg)
+}
+
+#[cfg(unix)]
+fn read_reply(mut s: crate::ipc::Timed) -> Result<String> {
     let mut head = [0u8; 14];
     s.read_exact(&mut head)?;
     if &head[..6] != MAGIC {
@@ -89,9 +100,11 @@ pub(crate) fn send_at(path: &std::path::Path, kind: u32, payload: &[u8]) -> Resu
 /// Ends the sway session. sway may be gone before it replies.
 #[cfg(unix)]
 pub(crate) fn exit_at(path: &std::path::Path) -> crate::wm::Result<()> {
-    match send_at(path, RUN_COMMAND, b"exit") {
-        Ok(reply) => parse_command_reply(&reply),
-        Err(e) if crate::ipc::hung_up(&e) => Ok(()),
+    let sent = message(RUN_COMMAND, b"exit")
+        .and_then(|msg| crate::ipc::last_request(path, &msg, read_reply));
+    match sent {
+        Ok(None) => Ok(()),
+        Ok(Some(reply)) => parse_command_reply(&reply),
         Err(e) => Err(crate::wm::Error::Ipc(format!("sway exit: {e:#}"))),
     }
 }

@@ -173,6 +173,11 @@ pub fn query(cmd: &str) -> Result<String> {
 pub(crate) fn query_at(path: &Path, cmd: &str) -> Result<String> {
     let mut s = crate::ipc::Timed::connect(path, crate::ipc::TIMEOUT)?;
     s.write_all(cmd.as_bytes())?;
+    read_reply(s)
+}
+
+#[cfg(unix)]
+fn read_reply(s: crate::ipc::Timed) -> Result<String> {
     let mut out = String::new();
     s.take(crate::ipc::MAX_REPLY).read_to_string(&mut out)?;
     Ok(out)
@@ -234,10 +239,10 @@ pub(crate) fn dispatch_with_fallback_at(
 pub(crate) fn exit_at(path: &Path) -> crate::wm::Result<()> {
     let mut refused = String::new();
     for cmd in ["dispatch hl.dsp.exit()", "dispatch exit"] {
-        match query_at(path, cmd) {
-            Ok(reply) if matches!(reply.trim(), "" | "ok") => return Ok(()),
-            Ok(reply) => refused = reply.trim().to_owned(),
-            Err(e) if crate::ipc::hung_up(&e) => return Ok(()),
+        match crate::ipc::last_request(path, cmd.as_bytes(), read_reply) {
+            Ok(None) => return Ok(()),
+            Ok(Some(reply)) if matches!(reply.trim(), "" | "ok") => return Ok(()),
+            Ok(Some(reply)) => refused = reply.trim().to_owned(),
             Err(e) => return Err(crate::wm::Error::Ipc(format!("Hyprland exit: {e:#}"))),
         }
     }

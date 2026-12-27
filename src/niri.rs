@@ -33,17 +33,18 @@ pub fn query(request: &str) -> Result<String> {
 
 #[cfg(unix)]
 pub(crate) fn query_at(path: &std::path::Path, request: &str) -> Result<String> {
-    let mut s = crate::ipc::Timed::connect(path, crate::ipc::TIMEOUT)?;
-    s.write_all(format!("{}\n", serde_json::to_string(request)?).as_bytes())?;
-    let mut line = String::new();
-    BufReader::new(s.take(crate::ipc::MAX_REPLY)).read_line(&mut line)?;
-    Ok(line)
+    request_at(path, &request.into())
 }
 
 #[cfg(unix)]
 pub(crate) fn request_at(path: &std::path::Path, request: &serde_json::Value) -> Result<String> {
     let mut s = crate::ipc::Timed::connect(path, crate::ipc::TIMEOUT)?;
-    s.write_all(format!("{}\n", serde_json::to_string(request)?).as_bytes())?;
+    s.write_all(format!("{request}\n").as_bytes())?;
+    read_reply(s)
+}
+
+#[cfg(unix)]
+fn read_reply(s: crate::ipc::Timed) -> Result<String> {
     let mut line = String::new();
     BufReader::new(s.take(crate::ipc::MAX_REPLY)).read_line(&mut line)?;
     Ok(line)
@@ -54,10 +55,10 @@ pub(crate) fn request_at(path: &std::path::Path, request: &serde_json::Value) ->
 #[cfg(unix)]
 pub(crate) fn exit_at(path: &std::path::Path) -> crate::wm::Result<()> {
     let quit = serde_json::json!({ "Action": { "Quit": { "skip_confirmation": true } } });
-    match request_at(path, &quit) {
-        Ok(reply) if reply.is_empty() => Ok(()),
-        Ok(reply) => parse_action_reply(&reply),
-        Err(e) if crate::ipc::hung_up(&e) => Ok(()),
+    match crate::ipc::last_request(path, format!("{quit}\n").as_bytes(), read_reply) {
+        Ok(None) => Ok(()),
+        Ok(Some(reply)) if reply.is_empty() => Ok(()),
+        Ok(Some(reply)) => parse_action_reply(&reply),
         Err(e) => Err(crate::wm::Error::Ipc(format!("niri exit: {e:#}"))),
     }
 }

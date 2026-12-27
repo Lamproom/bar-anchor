@@ -2124,6 +2124,28 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_session_that_was_not_asked_to_end_is_an_error() {
+        use std::io::Read;
+        for kind in [Compositor::Hyprland, Compositor::Sway, Compositor::Niri] {
+            let dir = crate::testing::Scratch::new("exit-gone");
+            let path = dir.join("s.sock");
+            let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            // It dies with part of the request unread, which resets the
+            // connection. All of it was sent.
+            let t = std::thread::spawn(move || {
+                let (mut s, _) = l.accept().unwrap();
+                s.read_exact(&mut [0]).unwrap();
+            });
+            assert_eq!(exit_session_at(kind, &path), Ok(()), "{kind:?}");
+            t.join().unwrap();
+            // Its socket file is still there, with nobody behind it.
+            let r = exit_session_at(kind, &path);
+            assert!(matches!(r, Err(Error::Ipc(_))), "{kind:?}: {r:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn ends_a_hyprland_session() {
         let (r, asked) = exit_with(Compositor::Hyprland, &[b"ok"]);
         assert_eq!((r, asked), (Ok(()), vec!["dispatch hl.dsp.exit()".into()]));
