@@ -549,7 +549,9 @@ fn follow_logbook(
 /// subscriber for the drawer, sends it `toggle` and `show`, and does not
 /// start the real drawer. A bar line has the class `screen` while there is a
 /// capture, so a line that disagrees with what is known is when to ask for
-/// the snapshot, which has the capture's phase.
+/// the snapshot, which has the capture's phase. The two may go on
+/// disagreeing, and a line comes every second, so it asks once for each time
+/// the class comes or goes.
 #[cfg(unix)]
 fn logbook_session(
     stop: &Stop,
@@ -574,11 +576,14 @@ fn logbook_session(
     let mut lines = std::io::BufReader::new(s);
     let mut active = ask_logbook(path)?;
     send(active);
+    let mut last_bar_screen = None;
     while let Some(line) = read_line(&mut lines)? {
         let Ok(bar) = serde_json::from_str::<Bar>(&line) else {
             continue;
         };
-        if bar.class.iter().any(|c| c == "screen") != active {
+        let has_screen = bar.class.iter().any(|c| c == "screen");
+        let changed = last_bar_screen.replace(has_screen) != Some(has_screen);
+        if changed && has_screen != active {
             active = ask_logbook(path)?;
             send(active);
         }
@@ -1102,6 +1107,45 @@ mod tests {
         let mut b = Backoff::new();
         let waits: Vec<u128> = (0..7).map(|_| b.next().as_millis()).collect();
         assert_eq!(waits, [250, 500, 1000, 2000, 4000, 5000, 5000]);
+    }
+
+    /// A bar that shows a capture every second while the snapshot says it
+    /// does not record: asked about once, and again when it comes back.
+    #[cfg(unix)]
+    #[test]
+    fn asks_logbook_once_for_each_change_of_the_bar() {
+        use std::io::{BufRead, BufReader, Write};
+        const OFF: &str = r#"{"class":["off"]}"#;
+        const SCREEN: &str = r#"{"class":["recording","screen"]}"#;
+
+        let dir = crate::testing::Scratch::new("logbook-once");
+        let path = dir.join("logbook.sock");
+        let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let t = std::thread::spawn(move || {
+            let accept = || {
+                let (s, _) = l.accept().unwrap();
+                BufReader::new(&s).read_line(&mut String::new()).unwrap();
+                s
+            };
+            let answer = |screen: &str| {
+                writeln!(
+                    accept(),
+                    r#"{{"ok":true,"snapshot":{{"screen":{screen}}}}}"#
+                )
+                .unwrap();
+            };
+            let mut bar = accept();
+            answer("null");
+            writeln!(bar, "{SCREEN}\n{SCREEN}\n{SCREEN}\n{OFF}\n{SCREEN}").unwrap();
+            drop(bar);
+            answer(r#"{"phase":"processing"}"#);
+            answer(r#"{"phase":"recording"}"#);
+            // One question more finds nobody, and ends the session in error.
+        });
+        let mut heard = vec![];
+        logbook_session(&Stop::default(), &path, |a| heard.push(a)).unwrap();
+        assert_eq!(heard, [false, false, true]);
+        t.join().unwrap();
     }
 
     /// A Logbook daemon that starts and stops a capture, goes away and
