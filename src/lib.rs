@@ -57,10 +57,17 @@ pub mod sway;
 mod testing;
 #[cfg(all(target_os = "linux", feature = "gtk"))]
 pub mod widgets;
+pub mod wm;
 
 pub use place::{Rect, SIDE_MARGIN, place};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+pub use wm::{
+    Bind, Compositor, Error as WmError, Monitor, ScreencastEvent, ScreencastStatus, Window,
+    WindowTarget, Workspace, WorkspaceRef, WorkspaceTag, active_window, active_workspace, binds,
+    close, compositor_kind, dispatch_bind, focus, honors_activation, monitors, move_window,
+    screencasting, session_locked, switch_workspace, windows, workspaces,
+};
 
 /// The screen edge the bar is on.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -131,10 +138,13 @@ pub struct BarHint {
 /// so one that serves a different `WAYLAND_DISPLAY` than ours only counts
 /// when no other answers.
 pub fn compositor() -> Option<&'static str> {
-    candidates()
-        .into_iter()
-        .find(|c| c.answers())
-        .map(|c| c.name)
+    active_candidate().map(|c| c.name)
+}
+
+/// The first live compositor candidate, keeping env-configured sockets ahead
+/// of fallback discovery.
+pub(crate) fn active_candidate() -> Option<Candidate> {
+    candidates().into_iter().find(|c| c.answers())
 }
 
 /// Whether this session looks like Hyprland's, without asking it.
@@ -168,15 +178,35 @@ impl Candidate {
 }
 
 /// The compositors with a socket here, the likeliest first.
+///
+/// Env-configured sockets always come before daemon-resilient Hyprland
+/// directory discovery so a dead `HYPRLAND_INSTANCE_SIGNATURE` next to a live
+/// `SWAYSOCK` or `NIRI_SOCKET` never bypasses the live env compositor.
 fn candidates() -> Vec<Candidate> {
     let ours = std::env::var("WAYLAND_DISPLAY").ok();
-    let hypr = hypr::socket().map(|s| (hypr::display(&s), s));
+    let hypr = hypr::env_socket().map(|s| (hypr::display(&s), s));
     let niri = niri::socket().map(|s| (niri::display(&s), s));
     let sway = sway::socket().map(|s| (None, s));
-    order(
+    let mut all = order(
         ours.as_deref(),
         [(HYPRLAND, hypr), (NIRI, niri), (SWAY, sway)],
-    )
+    );
+    if let Some(live) = hypr::discovered_live_socket()
+        && !all.iter().any(|c| c.socket == live)
+    {
+        let display = hypr::display(&live);
+        let ours_name = ours
+            .as_deref()
+            .map(|d| d.rsplit('/').next().unwrap_or(d))
+            .filter(|d| !d.is_empty());
+        let elsewhere = matches!((ours_name, display.as_deref()), (Some(o), Some(d)) if o != d);
+        all.push(Candidate {
+            name: HYPRLAND,
+            socket: live,
+            elsewhere,
+        });
+    }
+    all
 }
 
 type Found = Option<(Option<String>, PathBuf)>;
@@ -218,7 +248,7 @@ pub fn anchor(bar_namespace: &str, hint: BarHint, center: bool) -> Option<Anchor
     all.iter()
         .filter(|c| !(here && c.elsewhere))
         .find_map(|c| match c.name {
-            HYPRLAND => hypr::anchor(bar_namespace, center),
+            HYPRLAND => hypr::anchor_at(&c.socket, bar_namespace, center),
             NIRI => niri::anchor(hint, center),
             _ => sway::anchor(hint, center),
         })

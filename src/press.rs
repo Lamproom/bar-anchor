@@ -169,11 +169,12 @@ pub(crate) fn watch_events(
     name: &str,
     on_event: impl Fn(Event) + Send + 'static,
 ) -> Option<Presses> {
-    if crate::compositor() != Some(crate::HYPRLAND) {
+    let c = crate::active_candidate()?;
+    if c.name != crate::HYPRLAND {
         return None;
     }
     let name = scoped(name, crate::runtime_override().as_deref());
-    watch_at(&hypr::socket()?, name, on_event)
+    watch_at(&c.socket, name, on_event)
 }
 
 fn watch_at(

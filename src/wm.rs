@@ -1,0 +1,2077 @@
+//! Typed, compositor-agnostic queries and actions across Hyprland, sway, and niri.
+//!
+//! Functions return explicit [`Error::Unsupported`] (or [`ScreencastStatus::Unsupported`]
+//! / [`ScreencastStatus::EventStreamOnly`] for screencasting) when the active
+//! compositor lacks a capability, rather than silently returning empty or false values.
+
+#[cfg(any(unix, test))]
+use crate::{hypr, niri, sway};
+use serde::{Deserialize, Serialize};
+#[cfg(any(unix, test))]
+use std::collections::BTreeMap;
+use std::fmt;
+#[cfg(unix)]
+use std::path::{Path, PathBuf};
+
+/// A Wayland compositor supported by this crate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Compositor {
+    Hyprland,
+    Sway,
+    Niri,
+}
+
+impl Compositor {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Compositor::Hyprland => crate::HYPRLAND,
+            Compositor::Sway => crate::SWAY,
+            Compositor::Niri => crate::NIRI,
+        }
+    }
+
+    /// The compositor whose IPC answers in this environment.
+    pub fn current() -> Option<Compositor> {
+        compositor_kind()
+    }
+}
+
+impl fmt::Display for Compositor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Typed errors returned by compositor-agnostic queries and actions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    NoCompositor,
+    Unsupported {
+        compositor: Compositor,
+        capability: &'static str,
+        detail: &'static str,
+    },
+    NotFound(String),
+    Ipc(String),
+    Parse(String),
+}
+
+impl Error {
+    pub fn is_unsupported(&self) -> bool {
+        matches!(self, Error::Unsupported { .. })
+    }
+
+    pub fn is_no_compositor(&self) -> bool {
+        matches!(self, Error::NoCompositor)
+    }
+
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Error::NotFound(_))
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::NoCompositor => f.write_str("no supported compositor IPC found"),
+            Error::Unsupported {
+                compositor,
+                capability,
+                detail,
+            } => write!(f, "{compositor} does not support {capability}: {detail}"),
+            Error::NotFound(msg) => write!(f, "not found: {msg}"),
+            Error::Ipc(msg) => write!(f, "compositor IPC error: {msg}"),
+            Error::Parse(msg) => write!(f, "compositor reply parse error: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Reference to a workspace attached to a monitor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceTag {
+    pub id: i64,
+    pub name: String,
+}
+
+/// Logical monitor description normalized across Hyprland, sway, and niri.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Monitor {
+    pub id: Option<i64>,
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub scale: f64,
+    pub reserved: [f64; 4],
+    pub focused: bool,
+    pub active_workspace: Option<WorkspaceTag>,
+    pub special_workspace: Option<WorkspaceTag>,
+}
+
+/// Workspace description normalized across Hyprland, sway, and niri.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Workspace {
+    pub id: i64,
+    pub name: String,
+    pub monitor: String,
+    pub windows: usize,
+    pub active: bool,
+    pub focused: bool,
+    pub urgent: bool,
+    pub has_fullscreen: bool,
+    pub last_window_title: String,
+    pub tiled_layout: String,
+    /// Compositor-internal unique workspace id when distinct from `id` (niri).
+    pub opaque_id: Option<u64>,
+}
+
+/// Window description normalized across Hyprland, sway, and niri.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Window {
+    pub id: String,
+    pub app_id: String,
+    pub initial_app_id: String,
+    pub title: String,
+    pub pid: Option<i64>,
+    pub workspace_id: i64,
+    pub workspace_name: String,
+    pub monitor: Option<String>,
+    pub monitor_id: Option<i64>,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub has_geometry: bool,
+    pub mapped: bool,
+    pub hidden: bool,
+    pub visible: bool,
+    pub focused: bool,
+    pub floating: bool,
+    pub pinned: bool,
+    pub fullscreen: bool,
+    pub urgent: bool,
+    pub focus_history_id: Option<i64>,
+}
+
+/// Identifies a target window for focus, close, or move operations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowTarget {
+    Id(String),
+    AppId(String),
+    Pid(i64),
+}
+
+/// Identifies a workspace for switch or move operations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkspaceRef {
+    Id(i64),
+    Name(String),
+}
+
+impl WorkspaceRef {
+    /// Parses a numeric workspace id or falls back to a workspace name.
+    pub fn parse(s: &str) -> WorkspaceRef {
+        let trimmed = s.trim();
+        match trimmed.parse::<i64>() {
+            Ok(id) => WorkspaceRef::Id(id),
+            Err(_) => WorkspaceRef::Name(trimmed.to_owned()),
+        }
+    }
+}
+
+/// Keybind metadata returned by [`binds`] (currently Hyprland only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Bind {
+    pub modmask: u32,
+    pub key: String,
+    pub keycode: u32,
+    pub description: String,
+    pub has_description: bool,
+    pub mouse: bool,
+    pub release: bool,
+    pub repeat: bool,
+    pub locked: bool,
+    pub submap: String,
+    pub dispatcher: String,
+    pub arg: String,
+    pub lua_dispatch: Option<String>,
+}
+
+/// Point-in-time screen-share status reported by [`screencasting`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScreencastStatus {
+    Active {
+        count: usize,
+    },
+    Inactive,
+    /// Hyprland emits screencast events on `.socket2.sock` and cannot answer
+    /// point-in-time queries.
+    EventStreamOnly {
+        compositor: Compositor,
+    },
+    /// The compositor or running version cannot report screen shares.
+    Unsupported {
+        compositor: Compositor,
+        reason: String,
+    },
+}
+
+/// One start or stop event parsed from Hyprland's `.socket2.sock`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScreencastEvent {
+    Started { kind: String },
+    Stopped { kind: String },
+}
+
+/// The active compositor kind, if one answers here.
+pub fn compositor_kind() -> Option<Compositor> {
+    match crate::compositor()? {
+        crate::HYPRLAND => Some(Compositor::Hyprland),
+        crate::SWAY => Some(Compositor::Sway),
+        crate::NIRI => Some(Compositor::Niri),
+        _ => None,
+    }
+}
+
+#[cfg(unix)]
+fn active() -> Result<(Compositor, PathBuf)> {
+    let c = crate::active_candidate().ok_or(Error::NoCompositor)?;
+    let kind = match c.name {
+        crate::HYPRLAND => Compositor::Hyprland,
+        crate::SWAY => Compositor::Sway,
+        crate::NIRI => Compositor::Niri,
+        _ => return Err(Error::NoCompositor),
+    };
+    Ok((kind, c.socket))
+}
+
+#[cfg(unix)]
+fn hypr_q(sock: &Path, cmd: &str) -> Result<String> {
+    hypr::query_at(sock, cmd).map_err(|e| Error::Ipc(format!("Hyprland {cmd}: {e:#}")))
+}
+
+#[cfg(unix)]
+fn sway_q(sock: &Path, kind: u32) -> Result<String> {
+    sway::query_at(sock, kind).map_err(|e| Error::Ipc(format!("sway query {kind}: {e:#}")))
+}
+
+#[cfg(unix)]
+fn sway_cmd(sock: &Path, cmd: &str) -> Result<()> {
+    let reply = sway::send_at(sock, sway::RUN_COMMAND, cmd.as_bytes())
+        .map_err(|e| Error::Ipc(format!("sway command: {e:#}")))?;
+    sway::parse_command_reply(&reply)
+}
+
+#[cfg(unix)]
+fn niri_q(sock: &Path, req: &str) -> Result<String> {
+    niri::query_at(sock, req).map_err(|e| Error::Ipc(format!("niri {req}: {e:#}")))
+}
+
+#[cfg(unix)]
+fn niri_act(sock: &Path, req: &serde_json::Value) -> Result<()> {
+    let reply =
+        niri::request_at(sock, req).map_err(|e| Error::Ipc(format!("niri action: {e:#}")))?;
+    niri::parse_action_reply(&reply)
+}
+
+/// Lists enabled logical monitors on the active compositor.
+pub fn monitors() -> Result<Vec<Monitor>> {
+    #[cfg(unix)]
+    {
+        let (kind, sock) = active()?;
+        match kind {
+            Compositor::Hyprland => parse_hypr_monitors(&hypr_q(&sock, "j/monitors")?),
+            Compositor::Sway => {
+                let outs = sway_q(&sock, sway::GET_OUTPUTS)?;
+                let ws = sway_q(&sock, sway::GET_WORKSPACES).unwrap_or_default();
+                parse_sway_monitors(&outs, &ws)
+            }
+            Compositor::Niri => {
+                let outs = niri_q(&sock, "Outputs")?;
+                let ws = niri_q(&sock, "Workspaces").unwrap_or_default();
+                parse_niri_monitors(&outs, &ws)
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        Err(Error::NoCompositor)
+    }
+}
+
+/// Lists workspaces sorted by id on the active compositor.
+pub fn workspaces() -> Result<Vec<Workspace>> {
+    #[cfg(unix)]
+    {
+        let (kind, sock) = active()?;
+        match kind {
+            Compositor::Hyprland => {
+                let ws = hypr_q(&sock, "j/workspaces")?;
+                let mons = hypr_q(&sock, "j/monitors").unwrap_or_default();
+                parse_hypr_workspaces(&ws, &mons)
+            }
+            Compositor::Sway => {
+                let ws = sway_q(&sock, sway::GET_WORKSPACES)?;
+                let tree = sway_q(&sock, sway::GET_TREE).unwrap_or_default();
+                parse_sway_workspaces(&ws, &tree)
+            }
+            Compositor::Niri => {
+                let ws = niri_q(&sock, "Workspaces")?;
+                let wins = niri_q(&sock, "Windows").unwrap_or_default();
+                parse_niri_workspaces(&ws, &wins)
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        Err(Error::NoCompositor)
+    }
+}
+
+/// Returns the currently focused workspace, if any.
+pub fn active_workspace() -> Result<Option<Workspace>> {
+    #[cfg(unix)]
+    {
+        let (kind, sock) = active()?;
+        match kind {
+            Compositor::Hyprland => {
+                parse_hypr_active_workspace(&hypr_q(&sock, "j/activeworkspace")?)
+            }
+            Compositor::Sway => parse_sway_active_workspace(&sway_q(&sock, sway::GET_WORKSPACES)?),
+            Compositor::Niri => parse_niri_active_workspace(&niri_q(&sock, "Workspaces")?),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        Err(Error::NoCompositor)
+    }
+}
+
+/// Lists windows on the active compositor.
+pub fn windows() -> Result<Vec<Window>> {
+    #[cfg(unix)]
+    {
+        let (kind, sock) = active()?;
+        match kind {
+            Compositor::Hyprland => parse_hypr_windows(&hypr_q(&sock, "j/clients")?),
+            Compositor::Sway => parse_sway_windows(&sway_q(&sock, sway::GET_TREE)?),
+            Compositor::Niri => {
+                let wins = niri_q(&sock, "Windows")?;
+                let ws = niri_q(&sock, "Workspaces").unwrap_or_default();
+                let needs_outputs = niri_windows_have_pos(&wins);
+                let outs = if needs_outputs {
+                    niri_q(&sock, "Outputs").unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                parse_niri_windows(&wins, &ws, &outs)
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        Err(Error::NoCompositor)
+    }
+}
+
+/// Returns the currently focused window, if any.
+pub fn active_window() -> Result<Option<Window>> {
+    #[cfg(unix)]
+    {
+        let (kind, sock) = active()?;
+        match kind {
+            Compositor::Hyprland => parse_hypr_active_window(&hypr_q(&sock, "j/activewindow")?),
+            Compositor::Sway => parse_sway_active_window(&sway_q(&sock, sway::GET_TREE)?),
+            Compositor::Niri => {
+                let fw = niri_q(&sock, "FocusedWindow")?;
+                let ws = if niri_focused_has_workspace(&fw) {
+                    niri_q(&sock, "Workspaces").unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                parse_niri_active_window(&fw, &ws)
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        Err(Error::NoCompositor)
+    }
+}
+
+/// Focuses the window identified by `target`.
+pub fn focus(target: &WindowTarget) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let (kind, sock) = active()?;
+        let id = resolve_target(target, &sock, kind)?;
+        match kind {
+            Compositor::Hyprland => {
+                let addr = check_hypr_addr(&id)?;
+                hypr::dispatch_with_fallback_at(
+                    &sock,
+                    &format!("hl.dsp.focus({{ window = \"address:{addr}\" }})"),
+                    &format!("focuswindow address:{addr}"),
+                )
+            }
+            Compositor::Sway => {
+                let cid = parse_numeric_id(&id, "sway container id")?;
+                sway_cmd(&sock, &format!("[con_id={cid}] focus"))
+            }
+            Compositor::Niri => {
+                let wid = parse_numeric_id(&id, "niri window id")?;
+                niri_act(
+                    &sock,
+                    &serde_json::json!({ "Action": { "FocusWindow": { "id": wid } } }),
+                )
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = target;
+        Err(Error::NoCompositor)
+    }
+}
+
+/// Closes the window identified by `target`.
+pub fn close(target: &WindowTarget) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let (kind, sock) = active()?;
+        let id = resolve_target(target, &sock, kind)?;
+        match kind {
+            Compositor::Hyprland => {
+                let addr = check_hypr_addr(&id)?;
+                hypr::dispatch_with_fallback_at(
+                    &sock,
+                    &format!("hl.dsp.window.close({{ window = \"address:{addr}\" }})"),
+                    &format!("closewindow address:{addr}"),
+                )
+            }
+            Compositor::Sway => {
+                let cid = parse_numeric_id(&id, "sway container id")?;
+                sway_cmd(&sock, &format!("[con_id={cid}] kill"))
+            }
+            Compositor::Niri => {
+                let wid = parse_numeric_id(&id, "niri window id")?;
+                niri_act(
+                    &sock,
+                    &serde_json::json!({ "Action": { "CloseWindow": { "id": wid } } }),
+                )
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = target;
+        Err(Error::NoCompositor)
+    }
+}
+
+/// Moves the window identified by `target` to `workspace`, optionally focusing it.
+pub fn move_window(target: &WindowTarget, workspace: &WorkspaceRef, follow: bool) -> Result<()> {
+    #[cfg(unix)]
+    {
+        validate_workspace_ref(workspace)?;
+        let (kind, sock) = active()?;
+        let id = resolve_target(target, &sock, kind)?;
+        match kind {
+            Compositor::Hyprland => {
+                let addr = check_hypr_addr(&id)?;
+                let (lua_ws, legacy_ws) = hypr_workspace_args(workspace);
+                let legacy_cmd = if follow {
+                    format!("movetoworkspace {legacy_ws},address:{addr}")
+                } else {
+                    format!("movetoworkspacesilent {legacy_ws},address:{addr}")
+                };
+                hypr::dispatch_with_fallback_at(
+                    &sock,
+                    &format!(
+                        "hl.dsp.window.move({{ window = \"address:{addr}\", workspace = {lua_ws}, follow = {follow} }})"
+                    ),
+                    &legacy_cmd,
+                )
+            }
+            Compositor::Sway => {
+                let cid = parse_numeric_id(&id, "sway container id")?;
+                let ws_arg = sway_workspace_arg(workspace);
+                let cmd = if follow {
+                    format!(
+                        "[con_id={cid}] move container to workspace {ws_arg}; [con_id={cid}] focus"
+                    )
+                } else {
+                    format!("[con_id={cid}] move container to workspace {ws_arg}")
+                };
+                sway_cmd(&sock, &cmd)
+            }
+            Compositor::Niri => {
+                let wid = parse_numeric_id(&id, "niri window id")?;
+                let reference = niri_workspace_ref(workspace)?;
+                niri_act(
+                    &sock,
+                    &serde_json::json!({
+                        "Action": {
+                            "MoveWindowToWorkspace": {
+                                "window_id": wid,
+                                "reference": reference,
+                                "focus": follow
+                            }
+                        }
+                    }),
+                )
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (target, workspace, follow);
+        Err(Error::NoCompositor)
+    }
+}
+
+/// Switches focus to `workspace`.
+pub fn switch_workspace(workspace: &WorkspaceRef) -> Result<()> {
+    #[cfg(unix)]
+    {
+        validate_workspace_ref(workspace)?;
+        let (kind, sock) = active()?;
+        match kind {
+            Compositor::Hyprland => {
+                let (lua_ws, legacy_ws) = hypr_workspace_args(workspace);
+                hypr::dispatch_with_fallback_at(
+                    &sock,
+                    &format!("hl.dsp.focus({{ workspace = {lua_ws} }})"),
+                    &format!("workspace {legacy_ws}"),
+                )
+            }
+            Compositor::Sway => {
+                let ws_arg = sway_workspace_arg(workspace);
+                sway_cmd(&sock, &format!("workspace {ws_arg}"))
+            }
+            Compositor::Niri => {
+                let reference = niri_workspace_ref(workspace)?;
+                niri_act(
+                    &sock,
+                    &serde_json::json!({
+                        "Action": { "FocusWorkspace": { "reference": reference } }
+                    }),
+                )
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = workspace;
+        Err(Error::NoCompositor)
+    }
+}
+
+/// Lists compositor keybinds enriched with Lua dispatcher expressions when available.
+pub fn binds() -> Result<Vec<Bind>> {
+    #[cfg(unix)]
+    {
+        let (kind, sock) = active()?;
+        match kind {
+            Compositor::Hyprland => {
+                let raw = hypr_q(&sock, "j/binds")?;
+                let lua = hypr::config_dir()
+                    .map(|d| hypr::read_lua_binds(&d))
+                    .unwrap_or_default();
+                parse_hypr_binds(&raw, &lua)
+            }
+            Compositor::Sway => Err(Error::Unsupported {
+                compositor: Compositor::Sway,
+                capability: "keybind listing",
+                detail: "sway IPC does not expose structured keybinds",
+            }),
+            Compositor::Niri => Err(Error::Unsupported {
+                compositor: Compositor::Niri,
+                capability: "keybind listing",
+                detail: "niri IPC does not expose keybinds",
+            }),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        Err(Error::NoCompositor)
+    }
+}
+
+/// Dispatches a Hyprland Lua bind expression.
+pub fn dispatch_bind(expr: &str) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let (kind, sock) = active()?;
+        match kind {
+            Compositor::Hyprland => hypr::dispatch_at(&sock, expr),
+            Compositor::Sway | Compositor::Niri => Err(Error::Unsupported {
+                compositor: kind,
+                capability: "Hyprland Lua dispatch",
+                detail: "only Hyprland accepts Lua dispatcher expressions",
+            }),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = expr;
+        Err(Error::NoCompositor)
+    }
+}
+
+/// Reports whether the active compositor can tell if the screen is shared.
+pub fn screencasting() -> Result<ScreencastStatus> {
+    #[cfg(unix)]
+    {
+        let (kind, sock) = active()?;
+        match kind {
+            Compositor::Hyprland => Ok(ScreencastStatus::EventStreamOnly {
+                compositor: Compositor::Hyprland,
+            }),
+            Compositor::Sway => Ok(ScreencastStatus::Unsupported {
+                compositor: Compositor::Sway,
+                reason: "sway IPC does not report screen shares".into(),
+            }),
+            Compositor::Niri => parse_niri_casts(&niri_q(&sock, "Casts")?),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        Err(Error::NoCompositor)
+    }
+}
+
+/// Reports whether the compositor session is locked.
+pub fn session_locked() -> Result<bool> {
+    #[cfg(unix)]
+    {
+        let (kind, sock) = active()?;
+        match kind {
+            Compositor::Hyprland => hypr::parse_locked(&hypr_q(&sock, "j/locked")?),
+            Compositor::Sway => Err(Error::Unsupported {
+                compositor: Compositor::Sway,
+                capability: "session lock query",
+                detail: "sway IPC does not expose session lock state",
+            }),
+            Compositor::Niri => Err(Error::Unsupported {
+                compositor: Compositor::Niri,
+                capability: "session lock query",
+                detail: "niri IPC does not expose session lock state",
+            }),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        Err(Error::NoCompositor)
+    }
+}
+
+/// Reports whether the compositor focuses windows on `xdg_activation_v1` requests.
+pub fn honors_activation() -> Result<bool> {
+    #[cfg(unix)]
+    {
+        let (kind, sock) = active()?;
+        match kind {
+            Compositor::Hyprland => {
+                let raw = hypr_q(&sock, "j/getoption misc:focus_on_activate")?;
+                hypr::parse_focus_on_activate(&raw).ok_or_else(|| {
+                    Error::Parse("Hyprland j/getoption misc:focus_on_activate".into())
+                })
+            }
+            Compositor::Sway => Err(Error::Unsupported {
+                compositor: Compositor::Sway,
+                capability: "activation focus policy query",
+                detail: "sway IPC does not expose focus_on_activate policy",
+            }),
+            Compositor::Niri => Err(Error::Unsupported {
+                compositor: Compositor::Niri,
+                capability: "activation focus policy query",
+                detail: "niri IPC does not expose focus_on_activate policy",
+            }),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        Err(Error::NoCompositor)
+    }
+}
+
+#[cfg(unix)]
+fn resolve_target(target: &WindowTarget, sock: &Path, kind: Compositor) -> Result<String> {
+    match target {
+        WindowTarget::Id(id) => Ok(id.clone()),
+        WindowTarget::AppId(app) => {
+            let list = windows_at(sock, kind)?;
+            select_window_by_app_id(&list, app)
+                .map(|w| w.id.clone())
+                .ok_or_else(|| Error::NotFound(format!("window with app_id {app:?}")))
+        }
+        WindowTarget::Pid(pid) => {
+            if *pid <= 0 {
+                return Err(Error::NotFound(format!("invalid pid {pid}")));
+            }
+            let list = windows_at(sock, kind)?;
+            select_window_by_pid(&list, *pid)
+                .map(|w| w.id.clone())
+                .ok_or_else(|| Error::NotFound(format!("window with pid {pid}")))
+        }
+    }
+}
+
+#[cfg(unix)]
+fn windows_at(sock: &Path, kind: Compositor) -> Result<Vec<Window>> {
+    match kind {
+        Compositor::Hyprland => parse_hypr_windows(&hypr_q(sock, "j/clients")?),
+        Compositor::Sway => parse_sway_windows(&sway_q(sock, sway::GET_TREE)?),
+        Compositor::Niri => {
+            let wins = niri_q(sock, "Windows")?;
+            let ws = niri_q(sock, "Workspaces").unwrap_or_default();
+            let outs = if niri_windows_have_pos(&wins) {
+                niri_q(sock, "Outputs").unwrap_or_default()
+            } else {
+                String::new()
+            };
+            parse_niri_windows(&wins, &ws, &outs)
+        }
+    }
+}
+
+#[cfg(any(unix, test))]
+fn focus_rank(w: &Window) -> (u8, i64) {
+    match w.focus_history_id {
+        Some(h) if h >= 0 => (0, h),
+        _ if w.focused => (0, 0),
+        _ => (1, 0),
+    }
+}
+
+#[cfg(any(unix, test))]
+fn select_window_by_app_id<'a>(windows: &'a [Window], app_id: &str) -> Option<&'a Window> {
+    let needle = app_id.trim();
+    if needle.is_empty() {
+        return None;
+    }
+    windows
+        .iter()
+        .filter(|w| w.mapped && !w.hidden && !w.id.is_empty())
+        .filter(|w| {
+            w.app_id.eq_ignore_ascii_case(needle) || w.initial_app_id.eq_ignore_ascii_case(needle)
+        })
+        .min_by_key(|w| focus_rank(w))
+}
+
+#[cfg(any(unix, test))]
+fn select_window_by_pid(windows: &[Window], pid: i64) -> Option<&Window> {
+    windows
+        .iter()
+        .filter(|w| w.mapped && !w.hidden && !w.id.is_empty() && w.pid == Some(pid))
+        .min_by_key(|w| focus_rank(w))
+}
+
+#[cfg(unix)]
+fn check_hypr_addr(addr: &str) -> Result<&str> {
+    let trimmed = addr.trim();
+    if hypr::valid_address(trimmed) {
+        Ok(trimmed)
+    } else {
+        Err(Error::Ipc(format!(
+            "invalid Hyprland window address: {addr:?}"
+        )))
+    }
+}
+
+#[cfg(unix)]
+fn parse_numeric_id(id: &str, label: &str) -> Result<u64> {
+    id.trim()
+        .parse::<u64>()
+        .map_err(|_| Error::Ipc(format!("invalid {label}: {id:?}")))
+}
+
+#[cfg(unix)]
+fn validate_workspace_ref(ws: &WorkspaceRef) -> Result<()> {
+    if let WorkspaceRef::Name(name) = ws {
+        if name.trim().is_empty() {
+            return Err(Error::Ipc("workspace name cannot be empty".into()));
+        }
+        if name.chars().any(|c| matches!(c, '\0' | '\n' | '\r')) {
+            return Err(Error::Ipc(
+                "workspace name cannot contain control characters".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn lua_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(unix)]
+fn hypr_workspace_args(ws: &WorkspaceRef) -> (String, String) {
+    match ws {
+        WorkspaceRef::Id(id) => (id.to_string(), id.to_string()),
+        WorkspaceRef::Name(name) => {
+            let trimmed = name.trim();
+            let full = if trimmed.starts_with("name:") || trimmed.starts_with("special:") {
+                trimmed.to_owned()
+            } else {
+                format!("name:{trimmed}")
+            };
+            (lua_quote(&full), full)
+        }
+    }
+}
+
+#[cfg(unix)]
+fn sway_workspace_arg(ws: &WorkspaceRef) -> String {
+    match ws {
+        WorkspaceRef::Id(id) => format!("number {id}"),
+        WorkspaceRef::Name(name) => lua_quote(name.trim()),
+    }
+}
+
+#[cfg(unix)]
+fn niri_workspace_ref(ws: &WorkspaceRef) -> Result<serde_json::Value> {
+    match ws {
+        WorkspaceRef::Id(id) => {
+            let idx = u8::try_from(*id).ok().filter(|n| *n >= 1).ok_or_else(|| {
+                Error::Ipc(format!("niri workspace index must be in 1..=255, got {id}"))
+            })?;
+            Ok(serde_json::json!({ "Index": idx }))
+        }
+        WorkspaceRef::Name(name) => Ok(serde_json::json!({ "Name": name.trim() })),
+    }
+}
+
+// ---------------------------------------------------------------- Hyprland
+
+#[cfg(any(unix, test))]
+mod parsers {
+    use super::*;
+
+    #[derive(Debug, Deserialize, Default)]
+    #[serde(default)]
+    struct HyprWsRef {
+        id: i64,
+        name: String,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct HyprMonitorRaw {
+        #[serde(default)]
+        id: Option<i64>,
+        name: String,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        #[serde(default = "one")]
+        scale: f64,
+        #[serde(default)]
+        transform: i64,
+        #[serde(default)]
+        reserved: Vec<f64>,
+        #[serde(default)]
+        focused: bool,
+        #[serde(default)]
+        disabled: bool,
+        #[serde(default, rename = "activeWorkspace")]
+        active_workspace: Option<HyprWsRef>,
+        #[serde(default, rename = "specialWorkspace")]
+        special_workspace: Option<HyprWsRef>,
+    }
+
+    fn one() -> f64 {
+        1.0
+    }
+
+    pub(crate) fn parse_hypr_monitors(json: &str) -> Result<Vec<Monitor>> {
+        let raw: Vec<HyprMonitorRaw> = serde_json::from_str(json)
+            .map_err(|e| Error::Parse(format!("Hyprland monitors: {e}")))?;
+        Ok(raw
+            .into_iter()
+            .filter(|m| !m.disabled && m.width > 0.0 && m.height > 0.0)
+            .map(|m| {
+                let helper = hypr::Monitor {
+                    name: m.name.clone(),
+                    x: m.x,
+                    y: m.y,
+                    width: m.width,
+                    height: m.height,
+                    scale: m.scale,
+                    transform: m.transform,
+                    reserved: m.reserved.clone(),
+                    focused: m.focused,
+                };
+                let (width, height) = helper.logical();
+                let mut reserved = [0.0; 4];
+                for (i, v) in m.reserved.iter().take(4).enumerate() {
+                    reserved[i] = *v;
+                }
+                let active_workspace = m
+                    .active_workspace
+                    .filter(|w| w.id != 0 || !w.name.is_empty())
+                    .map(|w| WorkspaceTag {
+                        id: w.id,
+                        name: w.name,
+                    });
+                let special_workspace =
+                    m.special_workspace
+                        .filter(|w| w.id != 0)
+                        .map(|w| WorkspaceTag {
+                            id: w.id,
+                            name: w.name,
+                        });
+                Monitor {
+                    id: m.id,
+                    name: m.name,
+                    x: m.x,
+                    y: m.y,
+                    width,
+                    height,
+                    scale: if m.scale > 0.0 { m.scale } else { 1.0 },
+                    reserved,
+                    focused: m.focused,
+                    active_workspace,
+                    special_workspace,
+                }
+            })
+            .collect())
+    }
+
+    #[derive(Debug, Deserialize, Default)]
+    #[serde(default)]
+    struct HyprWorkspaceRaw {
+        id: i64,
+        name: String,
+        monitor: String,
+        windows: usize,
+        #[serde(rename = "hasfullscreen")]
+        has_fullscreen: bool,
+        #[serde(rename = "lastwindowtitle")]
+        last_window_title: String,
+        #[serde(rename = "tiledLayout")]
+        tiled_layout: String,
+    }
+
+    impl HyprWorkspaceRaw {
+        fn into_workspace(self, active: bool, focused: bool) -> Workspace {
+            Workspace {
+                id: self.id,
+                name: self.name,
+                monitor: self.monitor,
+                windows: self.windows,
+                active,
+                focused,
+                urgent: false,
+                has_fullscreen: self.has_fullscreen,
+                last_window_title: self.last_window_title,
+                tiled_layout: self.tiled_layout,
+                opaque_id: None,
+            }
+        }
+    }
+
+    pub(crate) fn parse_hypr_workspaces(
+        ws_json: &str,
+        monitors_json: &str,
+    ) -> Result<Vec<Workspace>> {
+        let raw: Vec<HyprWorkspaceRaw> = serde_json::from_str(ws_json)
+            .map_err(|e| Error::Parse(format!("Hyprland workspaces: {e}")))?;
+        let mons = parse_hypr_monitors(monitors_json).unwrap_or_default();
+        let mut out: Vec<Workspace> = raw
+            .into_iter()
+            .map(|w| {
+                let active = mons.iter().any(|m| {
+                    m.name == w.monitor
+                        && (m.active_workspace.as_ref().is_some_and(|a| a.id == w.id)
+                            || m.special_workspace.as_ref().is_some_and(|s| s.id == w.id))
+                });
+                let focused = mons.iter().any(|m| {
+                    m.focused
+                        && m.name == w.monitor
+                        && m.active_workspace.as_ref().is_some_and(|a| a.id == w.id)
+                });
+                w.into_workspace(active, focused)
+            })
+            .collect();
+        out.sort_by_key(|w| w.id);
+        Ok(out)
+    }
+
+    pub(crate) fn parse_hypr_active_workspace(json: &str) -> Result<Option<Workspace>> {
+        let trimmed = json.trim();
+        if trimmed.is_empty() || trimmed == "{}" {
+            return Ok(None);
+        }
+        let raw: HyprWorkspaceRaw = serde_json::from_str(trimmed)
+            .map_err(|e| Error::Parse(format!("Hyprland activeworkspace: {e}")))?;
+        if raw.id == 0 && raw.name.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(raw.into_workspace(true, true)))
+    }
+
+    #[derive(Debug, Deserialize, Default)]
+    #[serde(default, rename_all = "camelCase")]
+    struct HyprClientRaw {
+        address: String,
+        mapped: bool,
+        hidden: bool,
+        visible: Option<bool>,
+        at: [f64; 2],
+        size: [f64; 2],
+        workspace: HyprWsRef,
+        monitor: Option<i64>,
+        floating: bool,
+        pinned: bool,
+        fullscreen: serde_json::Value,
+        class: String,
+        title: String,
+        initial_class: String,
+        pid: Option<i64>,
+        #[serde(rename = "focusHistoryID")]
+        focus_history_id: i64,
+    }
+
+    impl HyprClientRaw {
+        fn into_window(self, fallback_focused: bool) -> Window {
+            let initial_app_id = if self.initial_class.is_empty() {
+                self.class.clone()
+            } else {
+                self.initial_class
+            };
+            let fullscreen = match &self.fullscreen {
+                serde_json::Value::Bool(b) => *b,
+                serde_json::Value::Number(n) => n.as_i64().unwrap_or(0) > 0,
+                _ => false,
+            };
+            let has_geometry = self.size[0] > 0.0 && self.size[1] > 0.0;
+            let visible = self.visible.unwrap_or(self.mapped && !self.hidden);
+            let focused =
+                fallback_focused || (self.mapped && !self.hidden && self.focus_history_id == 0);
+            Window {
+                id: self.address,
+                app_id: self.class,
+                initial_app_id,
+                title: self.title,
+                pid: self.pid.filter(|p| *p > 0),
+                workspace_id: self.workspace.id,
+                workspace_name: self.workspace.name,
+                monitor: None,
+                monitor_id: self.monitor,
+                x: self.at[0],
+                y: self.at[1],
+                width: self.size[0],
+                height: self.size[1],
+                has_geometry,
+                mapped: self.mapped,
+                hidden: self.hidden,
+                visible,
+                focused,
+                floating: self.floating,
+                pinned: self.pinned,
+                fullscreen,
+                urgent: false,
+                focus_history_id: Some(self.focus_history_id),
+            }
+        }
+    }
+
+    pub(crate) fn parse_hypr_windows(json: &str) -> Result<Vec<Window>> {
+        let raw: Vec<HyprClientRaw> = serde_json::from_str(json)
+            .map_err(|e| Error::Parse(format!("Hyprland clients: {e}")))?;
+        Ok(raw.into_iter().map(|c| c.into_window(false)).collect())
+    }
+
+    pub(crate) fn parse_hypr_active_window(json: &str) -> Result<Option<Window>> {
+        let trimmed = json.trim();
+        if trimmed.is_empty() || trimmed == "{}" {
+            return Ok(None);
+        }
+        let raw: HyprClientRaw = serde_json::from_str(trimmed)
+            .map_err(|e| Error::Parse(format!("Hyprland activewindow: {e}")))?;
+        if raw.address.is_empty() && raw.title.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(raw.into_window(true)))
+    }
+
+    #[derive(Debug, Deserialize, Default)]
+    #[serde(default)]
+    struct HyprBindRaw {
+        modmask: u32,
+        key: String,
+        keycode: u32,
+        description: String,
+        has_description: bool,
+        mouse: bool,
+        release: bool,
+        repeat: bool,
+        locked: bool,
+        submap: String,
+        dispatcher: String,
+        arg: String,
+    }
+
+    pub(crate) fn parse_hypr_binds(
+        json: &str,
+        lua: &BTreeMap<String, String>,
+    ) -> Result<Vec<Bind>> {
+        let raw: Vec<HyprBindRaw> =
+            serde_json::from_str(json).map_err(|e| Error::Parse(format!("Hyprland binds: {e}")))?;
+        Ok(raw
+            .into_iter()
+            .map(|b| {
+                let lua_dispatch = if !b.description.is_empty() {
+                    lua.get(&b.description).cloned()
+                } else {
+                    None
+                };
+                Bind {
+                    modmask: b.modmask,
+                    key: b.key,
+                    keycode: b.keycode,
+                    description: b.description,
+                    has_description: b.has_description,
+                    mouse: b.mouse,
+                    release: b.release,
+                    repeat: b.repeat,
+                    locked: b.locked,
+                    submap: b.submap,
+                    dispatcher: b.dispatcher,
+                    arg: b.arg,
+                    lua_dispatch,
+                }
+            })
+            .collect())
+    }
+
+    // ---------------------------------------------------------------- sway
+
+    #[derive(Debug, Deserialize)]
+    struct SwayOutputRaw {
+        #[serde(default)]
+        id: Option<i64>,
+        name: String,
+        #[serde(default)]
+        active: bool,
+        #[serde(default)]
+        focused: bool,
+        #[serde(default = "one")]
+        scale: f64,
+        rect: sway::SwayRect,
+        #[serde(default)]
+        current_workspace: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct SwayWsRaw {
+        #[serde(default)]
+        num: i64,
+        name: String,
+        #[serde(default)]
+        output: String,
+        #[serde(default)]
+        focused: bool,
+        #[serde(default)]
+        visible: bool,
+        #[serde(default)]
+        urgent: bool,
+        rect: sway::SwayRect,
+    }
+
+    #[derive(Debug, Deserialize, Default)]
+    #[serde(default)]
+    struct SwayWinProps {
+        class: Option<String>,
+        instance: Option<String>,
+        title: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize, Default)]
+    #[serde(default)]
+    struct SwayNode {
+        id: i64,
+        #[serde(rename = "type")]
+        kind: String,
+        name: Option<String>,
+        app_id: Option<String>,
+        window_properties: Option<SwayWinProps>,
+        pid: Option<i64>,
+        num: Option<i64>,
+        visible: Option<bool>,
+        focused: bool,
+        urgent: bool,
+        sticky: bool,
+        fullscreen_mode: i64,
+        rect: Option<sway::SwayRect>,
+        nodes: Vec<SwayNode>,
+        floating_nodes: Vec<SwayNode>,
+    }
+
+    pub(crate) fn parse_sway_monitors(
+        outputs_json: &str,
+        workspaces_json: &str,
+    ) -> Result<Vec<Monitor>> {
+        let outputs: Vec<SwayOutputRaw> = serde_json::from_str(outputs_json)
+            .map_err(|e| Error::Parse(format!("sway outputs: {e}")))?;
+        let workspaces: Vec<SwayWsRaw> = serde_json::from_str(workspaces_json).unwrap_or_default();
+        Ok(outputs
+            .into_iter()
+            .filter(|o| o.active)
+            .map(|o| {
+                let cur_ws = o.current_workspace.as_deref().and_then(|n| {
+                    workspaces
+                        .iter()
+                        .find(|w| w.output == o.name && w.name == n)
+                });
+                let reserved = cur_ws
+                    .map(|w| sway::reserved_insets(o.rect, w.rect))
+                    .unwrap_or([0.0; 4]);
+                let active_workspace = cur_ws
+                    .map(|w| WorkspaceTag {
+                        id: w.num,
+                        name: w.name.clone(),
+                    })
+                    .or_else(|| {
+                        o.current_workspace.map(|name| WorkspaceTag {
+                            id: name.parse::<i64>().unwrap_or(0),
+                            name,
+                        })
+                    });
+                Monitor {
+                    id: o.id,
+                    name: o.name,
+                    x: o.rect.x,
+                    y: o.rect.y,
+                    width: o.rect.width,
+                    height: o.rect.height,
+                    scale: if o.scale > 0.0 { o.scale } else { 1.0 },
+                    reserved,
+                    focused: o.focused,
+                    active_workspace,
+                    special_workspace: None,
+                }
+            })
+            .collect())
+    }
+
+    #[derive(Default)]
+    struct SwayWsStats {
+        windows: usize,
+        has_fullscreen: bool,
+        last_title: String,
+        focused_title: Option<String>,
+    }
+
+    struct SwayWalkCtx<'a> {
+        output: Option<&'a str>,
+        ws_id: Option<i64>,
+        ws_name: &'a str,
+        ws_visible: bool,
+        floating: bool,
+        scratch: bool,
+    }
+
+    fn sway_node_app_id(node: &SwayNode) -> Option<String> {
+        if let Some(app) = node.app_id.as_deref().filter(|s| !s.is_empty()) {
+            return Some(app.to_owned());
+        }
+        let props = node.window_properties.as_ref()?;
+        props
+            .class
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| props.instance.as_deref().filter(|s| !s.is_empty()))
+            .map(str::to_owned)
+    }
+
+    fn walk_sway_tree(
+        node: &SwayNode,
+        ctx: SwayWalkCtx<'_>,
+        windows: &mut Vec<Window>,
+        stats: &mut BTreeMap<i64, SwayWsStats>,
+    ) {
+        let output = if node.kind == "output" {
+            node.name.as_deref()
+        } else {
+            ctx.output
+        };
+        let is_ws = node.kind == "workspace";
+        let scratch = ctx.scratch || (is_ws && node.name.as_deref() == Some("__i3_scratch"));
+        let ws_id = if scratch {
+            Some(-1)
+        } else if is_ws {
+            node.num.or(ctx.ws_id)
+        } else {
+            ctx.ws_id
+        };
+        let ws_name = if is_ws {
+            node.name.as_deref().unwrap_or("")
+        } else {
+            ctx.ws_name
+        };
+        let ws_visible = if scratch {
+            false
+        } else if is_ws {
+            node.visible.unwrap_or(false)
+        } else {
+            ctx.ws_visible
+        };
+
+        let is_leaf = node.nodes.is_empty() && node.floating_nodes.is_empty();
+        let is_window_kind = matches!(node.kind.as_str(), "con" | "floating_con");
+        if is_window_kind
+            && is_leaf
+            && let Some(app_id) = sway_node_app_id(node)
+        {
+            let title = node
+                .name
+                .clone()
+                .or_else(|| {
+                    node.window_properties
+                        .as_ref()
+                        .and_then(|p| p.title.clone())
+                })
+                .unwrap_or_default();
+            let rect = node.rect.unwrap_or_default();
+            let has_geometry = rect.width > 0.0 && rect.height > 0.0;
+            let resolved_ws_id = ws_id.unwrap_or(0);
+            if !scratch && resolved_ws_id > 0 {
+                let entry = stats.entry(resolved_ws_id).or_default();
+                entry.windows += 1;
+                if node.fullscreen_mode > 0 {
+                    entry.has_fullscreen = true;
+                }
+                if node.focused {
+                    entry.focused_title = Some(title.clone());
+                } else if entry.last_title.is_empty() {
+                    entry.last_title = title.clone();
+                }
+            }
+            windows.push(Window {
+                id: node.id.to_string(),
+                initial_app_id: app_id.clone(),
+                app_id,
+                title,
+                pid: node.pid.filter(|p| *p > 0),
+                workspace_id: resolved_ws_id,
+                workspace_name: ws_name.to_owned(),
+                monitor: output.map(str::to_owned),
+                monitor_id: None,
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+                has_geometry,
+                mapped: true,
+                hidden: scratch,
+                visible: ws_visible && !scratch,
+                focused: node.focused,
+                floating: ctx.floating || node.kind == "floating_con",
+                pinned: node.sticky,
+                fullscreen: node.fullscreen_mode > 0,
+                urgent: node.urgent,
+                focus_history_id: node.focused.then_some(0),
+            });
+        }
+
+        for child in &node.nodes {
+            walk_sway_tree(
+                child,
+                SwayWalkCtx {
+                    output,
+                    ws_id,
+                    ws_name,
+                    ws_visible,
+                    floating: ctx.floating,
+                    scratch,
+                },
+                windows,
+                stats,
+            );
+        }
+        for child in &node.floating_nodes {
+            walk_sway_tree(
+                child,
+                SwayWalkCtx {
+                    output,
+                    ws_id,
+                    ws_name,
+                    ws_visible,
+                    floating: true,
+                    scratch,
+                },
+                windows,
+                stats,
+            );
+        }
+    }
+
+    pub(crate) fn parse_sway_workspaces(
+        workspaces_json: &str,
+        tree_json: &str,
+    ) -> Result<Vec<Workspace>> {
+        let raw_ws: Vec<SwayWsRaw> = serde_json::from_str(workspaces_json)
+            .map_err(|e| Error::Parse(format!("sway workspaces: {e}")))?;
+        let mut stats = BTreeMap::new();
+        if let Ok(root) = serde_json::from_str::<SwayNode>(tree_json) {
+            let mut windows = vec![];
+            walk_sway_tree(
+                &root,
+                SwayWalkCtx {
+                    output: None,
+                    ws_id: None,
+                    ws_name: "",
+                    ws_visible: false,
+                    floating: false,
+                    scratch: false,
+                },
+                &mut windows,
+                &mut stats,
+            );
+        }
+        let mut out: Vec<Workspace> = raw_ws
+            .into_iter()
+            .filter(|w| w.num > 0)
+            .map(|w| {
+                let st = stats.remove(&w.num).unwrap_or_default();
+                Workspace {
+                    id: w.num,
+                    name: w.name,
+                    monitor: w.output,
+                    windows: st.windows,
+                    active: w.visible || w.focused,
+                    focused: w.focused,
+                    urgent: w.urgent,
+                    has_fullscreen: st.has_fullscreen,
+                    last_window_title: st.focused_title.unwrap_or(st.last_title),
+                    tiled_layout: "sway".into(),
+                    opaque_id: None,
+                }
+            })
+            .collect();
+        out.sort_by_key(|w| w.id);
+        Ok(out)
+    }
+
+    pub(crate) fn parse_sway_active_workspace(workspaces_json: &str) -> Result<Option<Workspace>> {
+        let raw_ws: Vec<SwayWsRaw> = serde_json::from_str(workspaces_json)
+            .map_err(|e| Error::Parse(format!("sway workspaces: {e}")))?;
+        Ok(raw_ws.into_iter().find(|w| w.focused).map(|w| Workspace {
+            id: w.num,
+            name: w.name,
+            monitor: w.output,
+            windows: 0,
+            active: true,
+            focused: true,
+            urgent: w.urgent,
+            has_fullscreen: false,
+            last_window_title: String::new(),
+            tiled_layout: "sway".into(),
+            opaque_id: None,
+        }))
+    }
+
+    pub(crate) fn parse_sway_windows(tree_json: &str) -> Result<Vec<Window>> {
+        let root: SwayNode =
+            serde_json::from_str(tree_json).map_err(|e| Error::Parse(format!("sway tree: {e}")))?;
+        let mut windows = vec![];
+        let mut stats = BTreeMap::new();
+        walk_sway_tree(
+            &root,
+            SwayWalkCtx {
+                output: None,
+                ws_id: None,
+                ws_name: "",
+                ws_visible: false,
+                floating: false,
+                scratch: false,
+            },
+            &mut windows,
+            &mut stats,
+        );
+        Ok(windows)
+    }
+
+    pub(crate) fn parse_sway_active_window(tree_json: &str) -> Result<Option<Window>> {
+        Ok(parse_sway_windows(tree_json)?
+            .into_iter()
+            .find(|w| w.focused))
+    }
+
+    // ---------------------------------------------------------------- niri
+
+    #[derive(Debug, Deserialize)]
+    struct NiriLogical {
+        #[serde(default)]
+        x: f64,
+        #[serde(default)]
+        y: f64,
+        width: f64,
+        height: f64,
+        #[serde(default = "one")]
+        scale: f64,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct NiriOutput {
+        name: String,
+        logical: Option<NiriLogical>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct NiriWorkspace {
+        id: u64,
+        #[serde(default)]
+        idx: i64,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        output: Option<String>,
+        #[serde(default)]
+        is_active: bool,
+        #[serde(default)]
+        is_focused: bool,
+        #[serde(default)]
+        is_urgent: bool,
+    }
+
+    #[derive(Debug, Deserialize, Default)]
+    #[serde(default)]
+    struct NiriTimestamp {
+        secs: i64,
+        nanos: u32,
+    }
+
+    #[derive(Debug, Deserialize, Default)]
+    #[serde(default)]
+    struct NiriWindowLayout {
+        tile_pos_in_workspace_view: Option<[f64; 2]>,
+        window_offset_in_tile: Option<[f64; 2]>,
+        window_size: Option<[f64; 2]>,
+        tile_size: Option<[f64; 2]>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct NiriWindow {
+        id: u64,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        app_id: Option<String>,
+        #[serde(default)]
+        pid: Option<i64>,
+        #[serde(default)]
+        workspace_id: Option<u64>,
+        #[serde(default)]
+        is_focused: bool,
+        #[serde(default)]
+        is_floating: bool,
+        #[serde(default)]
+        is_urgent: bool,
+        #[serde(default)]
+        focus_timestamp: Option<NiriTimestamp>,
+        #[serde(default)]
+        layout: Option<NiriWindowLayout>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct NiriCast {
+        #[serde(default)]
+        is_active: bool,
+        #[serde(default)]
+        target: serde_json::Value,
+    }
+
+    fn niri_ok_field<T: for<'de> Deserialize<'de>>(json: &str, key: &str) -> Result<T> {
+        let v: serde_json::Value =
+            serde_json::from_str(json).map_err(|e| Error::Parse(format!("niri {key}: {e}")))?;
+        if let Some(err) = v.get("Err") {
+            let msg = err
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| err.to_string());
+            return Err(Error::Ipc(format!("niri: {msg}")));
+        }
+        let val = v
+            .get("Ok")
+            .and_then(|ok| ok.get(key))
+            .ok_or_else(|| Error::Parse(format!("missing Ok.{key} in niri reply")))?;
+        serde_json::from_value(val.clone()).map_err(|e| Error::Parse(format!("niri {key}: {e}")))
+    }
+
+    #[cfg(unix)]
+    pub(super) fn niri_windows_have_pos(wins_json: &str) -> bool {
+        niri_ok_field::<Vec<NiriWindow>>(wins_json, "Windows").is_ok_and(|wins| {
+            wins.iter().any(|w| {
+                w.layout
+                    .as_ref()
+                    .and_then(|l| l.tile_pos_in_workspace_view)
+                    .is_some()
+            })
+        })
+    }
+
+    #[cfg(unix)]
+    pub(super) fn niri_focused_has_workspace(fw_json: &str) -> bool {
+        niri_ok_field::<Option<NiriWindow>>(fw_json, "FocusedWindow")
+            .is_ok_and(|w| w.and_then(|w| w.workspace_id).is_some())
+    }
+
+    pub(crate) fn parse_niri_monitors(
+        outputs_json: &str,
+        workspaces_json: &str,
+    ) -> Result<Vec<Monitor>> {
+        let outs: BTreeMap<String, NiriOutput> = niri_ok_field(outputs_json, "Outputs")?;
+        let ws: Vec<NiriWorkspace> =
+            niri_ok_field(workspaces_json, "Workspaces").unwrap_or_default();
+        Ok(outs
+            .into_values()
+            .filter_map(|o| {
+                let l = o.logical?;
+                let active_ws = ws
+                    .iter()
+                    .find(|w| w.output.as_deref() == Some(o.name.as_str()) && w.is_active)
+                    .map(|w| {
+                        let id = w.idx.max(1);
+                        WorkspaceTag {
+                            id,
+                            name: w.name.clone().unwrap_or_else(|| id.to_string()),
+                        }
+                    });
+                let focused = ws
+                    .iter()
+                    .any(|w| w.output.as_deref() == Some(o.name.as_str()) && w.is_focused);
+                Some(Monitor {
+                    id: None,
+                    name: o.name,
+                    x: l.x,
+                    y: l.y,
+                    width: l.width,
+                    height: l.height,
+                    scale: if l.scale > 0.0 { l.scale } else { 1.0 },
+                    reserved: [0.0; 4],
+                    focused,
+                    active_workspace: active_ws,
+                    special_workspace: None,
+                })
+            })
+            .collect())
+    }
+
+    pub(crate) fn parse_niri_workspaces(
+        workspaces_json: &str,
+        windows_json: &str,
+    ) -> Result<Vec<Workspace>> {
+        let raw_ws: Vec<NiriWorkspace> = niri_ok_field(workspaces_json, "Workspaces")?;
+        let raw_wins: Vec<NiriWindow> = niri_ok_field(windows_json, "Windows").unwrap_or_default();
+        let mut counts: BTreeMap<u64, usize> = BTreeMap::new();
+        let mut titles: BTreeMap<u64, (bool, String)> = BTreeMap::new();
+        for win in raw_wins {
+            if let Some(ws_id) = win.workspace_id {
+                *counts.entry(ws_id).or_default() += 1;
+                let title = win.title.unwrap_or_default();
+                match titles.get(&ws_id) {
+                    Some((true, _)) if !win.is_focused => {}
+                    Some(_) if !win.is_focused => {}
+                    _ => {
+                        titles.insert(ws_id, (win.is_focused, title));
+                    }
+                }
+            }
+        }
+        let mut out: Vec<Workspace> = raw_ws
+            .into_iter()
+            .map(|w| {
+                let idx = w.idx.max(1);
+                let last_window_title = titles.remove(&w.id).map(|(_, t)| t).unwrap_or_default();
+                Workspace {
+                    id: idx,
+                    name: w.name.unwrap_or_else(|| idx.to_string()),
+                    monitor: w.output.unwrap_or_default(),
+                    windows: counts.get(&w.id).copied().unwrap_or(0),
+                    active: w.is_active,
+                    focused: w.is_focused,
+                    urgent: w.is_urgent,
+                    has_fullscreen: false,
+                    last_window_title,
+                    tiled_layout: "scrolling".into(),
+                    opaque_id: Some(w.id),
+                }
+            })
+            .collect();
+        out.sort_by_key(|w| w.id);
+        Ok(out)
+    }
+
+    pub(crate) fn parse_niri_active_workspace(workspaces_json: &str) -> Result<Option<Workspace>> {
+        let raw_ws: Vec<NiriWorkspace> = niri_ok_field(workspaces_json, "Workspaces")?;
+        Ok(raw_ws.into_iter().find(|w| w.is_focused).map(|w| {
+            let idx = w.idx.max(1);
+            Workspace {
+                id: idx,
+                name: w.name.unwrap_or_else(|| idx.to_string()),
+                monitor: w.output.unwrap_or_default(),
+                windows: 0,
+                active: w.is_active,
+                focused: true,
+                urgent: w.is_urgent,
+                has_fullscreen: false,
+                last_window_title: String::new(),
+                tiled_layout: "scrolling".into(),
+                opaque_id: Some(w.id),
+            }
+        }))
+    }
+
+    fn niri_window_to_window(
+        win: NiriWindow,
+        ws_map: &BTreeMap<u64, &NiriWorkspace>,
+        out_map: &BTreeMap<String, &NiriOutput>,
+        focus_history_id: Option<i64>,
+    ) -> Window {
+        let ws = win.workspace_id.and_then(|id| ws_map.get(&id).copied());
+        let workspace_id = ws.map_or(1, |w| w.idx.max(1));
+        let workspace_name = ws
+            .and_then(|w| w.name.clone())
+            .unwrap_or_else(|| workspace_id.to_string());
+        let monitor = ws.and_then(|w| w.output.clone());
+        let visible = ws.is_some_and(|w| w.is_active);
+        let out_origin = monitor
+            .as_deref()
+            .and_then(|name| out_map.get(name))
+            .and_then(|o| o.logical.as_ref())
+            .map_or((0.0, 0.0), |l| (l.x, l.y));
+        let (x, y, width, height, has_geometry) = match &win.layout {
+            Some(l) => {
+                let size = l.window_size.or(l.tile_size).unwrap_or([0.0, 0.0]);
+                if let Some(pos) = l.tile_pos_in_workspace_view {
+                    let off = l.window_offset_in_tile.unwrap_or([0.0, 0.0]);
+                    (
+                        out_origin.0 + pos[0] + off[0],
+                        out_origin.1 + pos[1] + off[1],
+                        size[0],
+                        size[1],
+                        size[0] > 0.0 && size[1] > 0.0,
+                    )
+                } else {
+                    (0.0, 0.0, size[0], size[1], false)
+                }
+            }
+            None => (0.0, 0.0, 0.0, 0.0, false),
+        };
+        let app_id = win.app_id.unwrap_or_default();
+        Window {
+            id: win.id.to_string(),
+            initial_app_id: app_id.clone(),
+            app_id,
+            title: win.title.unwrap_or_default(),
+            pid: win.pid.filter(|p| *p > 0),
+            workspace_id,
+            workspace_name,
+            monitor,
+            monitor_id: None,
+            x,
+            y,
+            width,
+            height,
+            has_geometry,
+            mapped: true,
+            hidden: false,
+            visible,
+            focused: win.is_focused,
+            floating: win.is_floating,
+            pinned: false,
+            fullscreen: false,
+            urgent: win.is_urgent,
+            focus_history_id,
+        }
+    }
+
+    pub(crate) fn parse_niri_windows(
+        wins_json: &str,
+        ws_json: &str,
+        outputs_json: &str,
+    ) -> Result<Vec<Window>> {
+        let raw_wins: Vec<NiriWindow> = niri_ok_field(wins_json, "Windows")?;
+        let raw_ws: Vec<NiriWorkspace> = niri_ok_field(ws_json, "Workspaces").unwrap_or_default();
+        let raw_outs: BTreeMap<String, NiriOutput> =
+            niri_ok_field(outputs_json, "Outputs").unwrap_or_default();
+        let ws_map: BTreeMap<u64, &NiriWorkspace> = raw_ws.iter().map(|w| (w.id, w)).collect();
+        let out_map: BTreeMap<String, &NiriOutput> =
+            raw_outs.iter().map(|(k, v)| (k.clone(), v)).collect();
+
+        // Rank focused window first (0), then descending focus_timestamp.
+        let mut ranked: Vec<(usize, u8, i64, u32)> = raw_wins
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                if w.is_focused {
+                    (i, 0, i64::MAX, u32::MAX)
+                } else if let Some(ts) = &w.focus_timestamp {
+                    (i, 1, ts.secs, ts.nanos)
+                } else {
+                    (i, 2, 0, 0)
+                }
+            })
+            .collect();
+        ranked.sort_by(|a, b| {
+            a.1.cmp(&b.1)
+                .then_with(|| b.2.cmp(&a.2))
+                .then_with(|| b.3.cmp(&a.3))
+        });
+        let mut hist = vec![None; raw_wins.len()];
+        for (rank, (orig, tier, _, _)) in ranked.into_iter().enumerate() {
+            if tier < 2 {
+                hist[orig] = Some(rank as i64);
+            }
+        }
+
+        Ok(raw_wins
+            .into_iter()
+            .enumerate()
+            .map(|(i, w)| niri_window_to_window(w, &ws_map, &out_map, hist[i]))
+            .collect())
+    }
+
+    pub(crate) fn parse_niri_active_window(fw_json: &str, ws_json: &str) -> Result<Option<Window>> {
+        let win: Option<NiriWindow> = niri_ok_field(fw_json, "FocusedWindow")?;
+        let Some(win) = win else {
+            return Ok(None);
+        };
+        let raw_ws: Vec<NiriWorkspace> = niri_ok_field(ws_json, "Workspaces").unwrap_or_default();
+        let ws_map: BTreeMap<u64, &NiriWorkspace> = raw_ws.iter().map(|w| (w.id, w)).collect();
+        let out_map = BTreeMap::new();
+        Ok(Some(niri_window_to_window(win, &ws_map, &out_map, Some(0))))
+    }
+
+    pub(crate) fn parse_niri_casts(casts_json: &str) -> Result<ScreencastStatus> {
+        let v: serde_json::Value = serde_json::from_str(casts_json)
+            .map_err(|e| Error::Parse(format!("niri Casts: {e}")))?;
+        if v.get("Err").is_some() {
+            return Ok(ScreencastStatus::Unsupported {
+                compositor: Compositor::Niri,
+                reason: "this niri version does not support Casts IPC".into(),
+            });
+        }
+        let casts: Vec<NiriCast> = niri_ok_field(casts_json, "Casts")?;
+        let active = casts
+            .into_iter()
+            .filter(|c| c.is_active && c.target.as_str() != Some("Nothing"))
+            .count();
+        if active > 0 {
+            Ok(ScreencastStatus::Active { count: active })
+        } else {
+            Ok(ScreencastStatus::Inactive)
+        }
+    }
+}
+
+#[cfg(any(unix, test))]
+use parsers::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HYPR_MONITORS: &str = include_str!("../fixtures/hypr-monitors.json");
+    const HYPR_WORKSPACES: &str = include_str!("../fixtures/hypr-workspaces.json");
+    const HYPR_CLIENTS: &str = include_str!("../fixtures/hypr-clients.json");
+    const HYPR_BINDS: &str = include_str!("../fixtures/hypr-binds.json");
+    const SWAY_OUTPUTS: &str = include_str!("../fixtures/sway-outputs.json");
+    const SWAY_WORKSPACES: &str = include_str!("../fixtures/sway-workspaces.json");
+    const SWAY_TREE: &str = include_str!("../fixtures/sway-tree.json");
+    const NIRI_OUTPUTS: &str = include_str!("../fixtures/niri-outputs.json");
+    const NIRI_WORKSPACES: &str = include_str!("../fixtures/niri-workspaces.json");
+    const NIRI_WINDOWS: &str = include_str!("../fixtures/niri-windows.json");
+    const NIRI_CASTS: &str = include_str!("../fixtures/niri-casts.json");
+
+    #[test]
+    fn parses_hyprland_fixtures() {
+        let mons = parse_hypr_monitors(HYPR_MONITORS).unwrap();
+        assert_eq!(mons.len(), 2);
+        assert_eq!(mons[0].name, "DP-2");
+        assert_eq!((mons[0].width, mons[0].height), (2560.0, 1440.0));
+        assert_eq!(mons[0].reserved, [0.0, 0.0, 0.0, 44.0]);
+        assert_eq!(mons[1].name, "DP-3");
+        assert!(mons[1].focused);
+        assert_eq!(mons[1].special_workspace.as_ref().unwrap().id, -98);
+
+        let ws = parse_hypr_workspaces(HYPR_WORKSPACES, HYPR_MONITORS).unwrap();
+        assert!(ws.iter().any(|w| w.id == 4 && w.focused && w.active));
+        assert!(ws.iter().any(|w| w.id == 8 && w.active && !w.focused));
+        assert_eq!(
+            parse_hypr_active_workspace(r#"{"id":4,"name":"4","monitor":"DP-3","windows":1}"#)
+                .unwrap()
+                .unwrap()
+                .id,
+            4
+        );
+        assert!(parse_hypr_active_workspace("{}").unwrap().is_none());
+
+        let wins = parse_hypr_windows(HYPR_CLIENTS).unwrap();
+        assert_eq!(wins.len(), 2);
+        assert_eq!(wins[0].app_id, "kitty");
+        assert!(wins[0].focused);
+        assert!(wins[0].has_geometry);
+        assert!(!wins[1].fullscreen);
+        assert_eq!(
+            parse_hypr_active_window(
+                r#"{"address":"0xaaa","mapped":true,"class":"kitty","title":"shell"}"#
+            )
+            .unwrap()
+            .unwrap()
+            .app_id,
+            "kitty"
+        );
+        assert!(parse_hypr_active_window("{}").unwrap().is_none());
+
+        let mut lua = BTreeMap::new();
+        lua.insert(
+            "Terminal · kitty shell console".into(),
+            "hl.dsp.exec_cmd(\"kitty\")".into(),
+        );
+        let binds = parse_hypr_binds(HYPR_BINDS, &lua).unwrap();
+        assert_eq!(binds.len(), 2);
+        assert_eq!(
+            binds[0].lua_dispatch.as_deref(),
+            Some("hl.dsp.exec_cmd(\"kitty\")")
+        );
+        assert!(binds[1].lua_dispatch.is_none());
+    }
+
+    #[test]
+    fn parses_sway_fixtures_including_xwayland_and_scratchpad() {
+        let mons = parse_sway_monitors(SWAY_OUTPUTS, SWAY_WORKSPACES).unwrap();
+        assert_eq!(mons.len(), 2);
+        let wl2 = mons.iter().find(|m| m.name == "WL-2").unwrap();
+        assert!(wl2.focused);
+        assert_eq!(wl2.reserved, [0.0, 0.0, 0.0, 30.0]);
+
+        let ws = parse_sway_workspaces(SWAY_WORKSPACES, SWAY_TREE).unwrap();
+        assert_eq!(ws.len(), 2);
+        let ws1 = ws.iter().find(|w| w.id == 1).unwrap();
+        assert_eq!(ws1.windows, 2);
+        assert!(ws1.has_fullscreen);
+        assert_eq!(
+            parse_sway_active_workspace(SWAY_WORKSPACES)
+                .unwrap()
+                .unwrap()
+                .id,
+            1
+        );
+
+        let wins = parse_sway_windows(SWAY_TREE).unwrap();
+        assert_eq!(wins.len(), 4);
+        assert!(wins.iter().any(|w| w.app_id == "kitty" && w.focused));
+        assert!(wins.iter().any(|w| w.app_id == "Steam" && w.floating));
+        let hidden = wins.iter().find(|w| w.app_id == "foot").unwrap();
+        assert!(hidden.hidden && !hidden.visible && hidden.workspace_id == -1);
+        assert_eq!(
+            parse_sway_active_window(SWAY_TREE).unwrap().unwrap().app_id,
+            "kitty"
+        );
+    }
+
+    #[test]
+    fn parses_niri_fixtures_and_casts() {
+        let mons = parse_niri_monitors(NIRI_OUTPUTS, NIRI_WORKSPACES).unwrap();
+        assert_eq!(mons.len(), 1);
+        assert_eq!(mons[0].name, "DP-1");
+        assert!(mons[0].focused);
+        assert_eq!(mons[0].active_workspace.as_ref().unwrap().id, 1);
+
+        let ws = parse_niri_workspaces(NIRI_WORKSPACES, NIRI_WINDOWS).unwrap();
+        assert_eq!(ws.len(), 2);
+        assert_eq!(ws[0].opaque_id, Some(10));
+        assert_eq!(ws[0].windows, 2);
+        assert_eq!(
+            parse_niri_active_workspace(NIRI_WORKSPACES)
+                .unwrap()
+                .unwrap()
+                .id,
+            1
+        );
+
+        let wins = parse_niri_windows(NIRI_WINDOWS, NIRI_WORKSPACES, NIRI_OUTPUTS).unwrap();
+        assert_eq!(wins.len(), 2);
+        let focused = wins.iter().find(|w| w.focused).unwrap();
+        assert_eq!(focused.focus_history_id, Some(0));
+        assert!(focused.has_geometry);
+        assert_eq!((focused.x, focused.y), (100.0, 40.0));
+        let other = wins.iter().find(|w| !w.focused).unwrap();
+        assert_eq!(other.focus_history_id, Some(1));
+        assert!(!other.has_geometry);
+        assert_eq!(
+            parse_niri_active_window(
+                r#"{"Ok":{"FocusedWindow":{"id":42,"app_id":"kitty","workspace_id":10,"is_focused":true}}}"#,
+                NIRI_WORKSPACES
+            )
+            .unwrap()
+            .unwrap()
+            .id,
+            "42"
+        );
+        assert!(
+            parse_niri_active_window(r#"{"Ok":{"FocusedWindow":null}}"#, NIRI_WORKSPACES)
+                .unwrap()
+                .is_none()
+        );
+
+        assert_eq!(
+            parse_niri_casts(NIRI_CASTS).unwrap(),
+            ScreencastStatus::Active { count: 1 }
+        );
+        assert_eq!(
+            parse_niri_casts(r#"{"Err":"unknown request"}"#).unwrap(),
+            ScreencastStatus::Unsupported {
+                compositor: Compositor::Niri,
+                reason: "this niri version does not support Casts IPC".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn selects_targets_by_app_id_and_pid() {
+        let wins = parse_hypr_windows(HYPR_CLIENTS).unwrap();
+        assert_eq!(select_window_by_app_id(&wins, "KITTY").unwrap().id, "0xaaa");
+        assert_eq!(select_window_by_pid(&wins, 200).unwrap().id, "0xbbb");
+        assert!(select_window_by_app_id(&wins, "missing").is_none());
+    }
+
+    #[test]
+    fn parses_workspace_refs_and_command_replies() {
+        assert_eq!(WorkspaceRef::parse(" 3 "), WorkspaceRef::Id(3));
+        assert_eq!(
+            WorkspaceRef::parse("work"),
+            WorkspaceRef::Name("work".into())
+        );
+        assert!(sway::parse_command_reply(r#"[{"success":true}]"#).is_ok());
+        assert!(
+            sway::parse_command_reply(r#"[{"success":false,"error":"no match"}]"#)
+                .unwrap_err()
+                .to_string()
+                .contains("no match")
+        );
+        assert!(niri::parse_action_reply(r#"{"Ok":"Handled"}"#).is_ok());
+        assert!(niri::parse_action_reply(r#"{"Err":"boom"}"#).is_err());
+    }
+}

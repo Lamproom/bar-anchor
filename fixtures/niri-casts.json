@@ -1,0 +1,36 @@
+{
+  "Ok": {
+    "Casts": [
+      {
+        "stream_id": 1,
+        "session_id": 1,
+        "kind": "PipeWire",
+        "target": { "Output": { "name": "DP-1" } },
+        "is_dynamic_target": false,
+        "is_active": true,
+        "pid": 500,
+        "pw_node_id": 77
+      },
+      {
+        "stream_id": 2,
+        "session_id": 2,
+        "kind": "PipeWire",
+        "target": "Nothing",
+        "is_dynamic_target": true,
+        "is_active": true,
+        "pid": null,
+        "pw_node_id": null
+      },
+      {
+        "stream_id": 3,
+        "session_id": 3,
+        "kind": "PipeWire",
+        "target": { "Window": { "id": 42 } },
+        "is_dynamic_target": false,
+        "is_active": false,
+        "pid": 501,
+        "pw_node_id": 88
+      }
+    ]
+  }
+}

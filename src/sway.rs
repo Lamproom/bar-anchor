@@ -14,10 +14,16 @@ use serde::Deserialize;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
+/// `RUN_COMMAND` in sway-ipc(7).
+pub const RUN_COMMAND: u32 = 0;
 /// `GET_WORKSPACES` in sway-ipc(7).
 pub const GET_WORKSPACES: u32 = 1;
+/// `SUBSCRIBE` in sway-ipc(7).
+pub const SUBSCRIBE: u32 = 2;
 /// `GET_OUTPUTS` in sway-ipc(7).
 pub const GET_OUTPUTS: u32 = 3;
+/// `GET_TREE` in sway-ipc(7).
+pub const GET_TREE: u32 = 4;
 
 #[cfg(unix)]
 const MAGIC: &[u8; 6] = b"i3-ipc";
@@ -39,13 +45,32 @@ pub fn query(kind: u32) -> Result<String> {
     query_at(&path, kind)
 }
 
+#[cfg(not(unix))]
+pub fn command(_cmd: &str) -> Result<String> {
+    Err(anyhow!("sway only runs on Linux"))
+}
+
+/// Sends one `RUN_COMMAND` payload and returns the raw JSON reply.
 #[cfg(unix)]
-fn query_at(path: &std::path::Path, kind: u32) -> Result<String> {
+pub fn command(cmd: &str) -> Result<String> {
+    let path = socket().ok_or_else(|| anyhow!("not running under sway"))?;
+    send_at(&path, RUN_COMMAND, cmd.as_bytes())
+}
+
+#[cfg(unix)]
+pub(crate) fn query_at(path: &std::path::Path, kind: u32) -> Result<String> {
+    send_at(path, kind, b"")
+}
+
+#[cfg(unix)]
+pub(crate) fn send_at(path: &std::path::Path, kind: u32, payload: &[u8]) -> Result<String> {
     let mut s = crate::ipc::Timed::connect(path, crate::ipc::TIMEOUT)?;
-    let mut msg = Vec::with_capacity(14);
+    let len = u32::try_from(payload.len()).map_err(|_| anyhow!("sway payload too large"))?;
+    let mut msg = Vec::with_capacity(14 + payload.len());
     msg.extend_from_slice(MAGIC);
-    msg.extend_from_slice(&0u32.to_ne_bytes());
+    msg.extend_from_slice(&len.to_ne_bytes());
     msg.extend_from_slice(&kind.to_ne_bytes());
+    msg.extend_from_slice(payload);
     s.write_all(&msg)?;
     let mut head = [0u8; 14];
     s.read_exact(&mut head)?;
@@ -59,6 +84,57 @@ fn query_at(path: &std::path::Path, kind: u32) -> Result<String> {
     let mut body = vec![0u8; len as usize];
     s.read_exact(&mut body)?;
     Ok(String::from_utf8(body)?)
+}
+
+#[cfg(any(unix, test))]
+#[derive(Debug, Deserialize)]
+struct CommandResult {
+    success: bool,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+/// Validates the JSON array returned by sway `RUN_COMMAND`.
+#[cfg(any(unix, test))]
+pub(crate) fn parse_command_reply(json: &str) -> crate::wm::Result<()> {
+    let results: Vec<CommandResult> = serde_json::from_str(json)
+        .map_err(|e| crate::wm::Error::Parse(format!("sway command reply: {e}")))?;
+    if results.is_empty() {
+        return Err(crate::wm::Error::Ipc(
+            "sway returned an empty command reply".into(),
+        ));
+    }
+    for r in results {
+        if !r.success {
+            return Err(crate::wm::Error::Ipc(
+                r.error
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "sway command failed".into()),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Estimates space reserved by bars on each edge of `out` from the visible
+/// workspace rectangle `ws`.
+pub(crate) fn reserved_insets(o: SwayRect, r: SwayRect) -> [f64; 4] {
+    let insets = [
+        r.x - o.x,
+        r.y - o.y,
+        (o.x + o.width) - (r.x + r.width),
+        (o.y + o.height) - (r.y + r.height),
+    ];
+    // Each inset is a bar plus that side's gap. The IPC has no gaps,
+    // so the thinnest side (no bar, gap only) stands in for them.
+    let gap = insets.iter().cloned().fold(f64::INFINITY, f64::min);
+    let mut reserved = insets.map(|i| (i - gap).max(0.0));
+    // `gaps horizontal` makes the sides thicker than top and bottom.
+    // Equal sides are that, not a pair of identical side bars.
+    if reserved[0] == reserved[2] {
+        (reserved[0], reserved[2]) = (0.0, 0.0);
+    }
+    reserved
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Default)]
@@ -117,25 +193,7 @@ pub fn compute_anchor(
         .iter()
         .find(|w| w.output == out.name && Some(&w.name) == out.current_workspace.as_ref());
     let reserved = match ws {
-        Some(w) => {
-            let r = w.rect;
-            let insets = [
-                r.x - o.x,
-                r.y - o.y,
-                (o.x + o.width) - (r.x + r.width),
-                (o.y + o.height) - (r.y + r.height),
-            ];
-            // Each inset is a bar plus that side's gap. The IPC has no gaps,
-            // so the thinnest side (no bar, gap only) stands in for them.
-            let gap = insets.iter().cloned().fold(f64::INFINITY, f64::min);
-            let mut r = insets.map(|i| (i - gap).max(0.0));
-            // `gaps horizontal` makes the sides thicker than top and bottom.
-            // Equal sides are that, not a pair of identical side bars.
-            if r[0] == r[2] {
-                (r[0], r[2]) = (0.0, 0.0);
-            }
-            r
-        }
+        Some(w) => reserved_insets(o, w.rect),
         None => [0.0; 4],
     };
     let edge = hint

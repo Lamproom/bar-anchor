@@ -1,0 +1,42 @@
+[
+  {
+    "id": 0,
+    "name": "DP-2",
+    "x": 2560,
+    "y": 0,
+    "width": 2560,
+    "height": 1440,
+    "scale": 1.0,
+    "transform": 0,
+    "reserved": [0, 0, 0, 44],
+    "focused": false,
+    "disabled": false,
+    "activeWorkspace": { "id": 8, "name": "8" },
+    "specialWorkspace": { "id": 0, "name": "" }
+  },
+  {
+    "id": 1,
+    "name": "DP-3",
+    "x": 0,
+    "y": 0,
+    "width": 2560,
+    "height": 1440,
+    "scale": 1.0,
+    "transform": 0,
+    "reserved": [0, 0, 0, 44],
+    "focused": true,
+    "disabled": false,
+    "activeWorkspace": { "id": 4, "name": "4" },
+    "specialWorkspace": { "id": -98, "name": "special:notes" }
+  },
+  {
+    "id": 2,
+    "name": "HDMI-A-1",
+    "x": 0,
+    "y": 0,
+    "width": 1920,
+    "height": 1080,
+    "scale": 1.0,
+    "disabled": true
+  }
+]

@@ -1,0 +1,117 @@
+{
+  "id": 1,
+  "type": "root",
+  "nodes": [
+    {
+      "id": 2,
+      "type": "output",
+      "name": "__i3",
+      "nodes": [
+        {
+          "id": 3,
+          "type": "workspace",
+          "name": "__i3_scratch",
+          "nodes": [],
+          "floating_nodes": [
+            {
+              "id": 99,
+              "type": "floating_con",
+              "name": "scratch",
+              "app_id": "foot",
+              "pid": 900,
+              "focused": false,
+              "urgent": false,
+              "sticky": false,
+              "fullscreen_mode": 0,
+              "rect": { "x": 100, "y": 100, "width": 800, "height": 500 },
+              "nodes": [],
+              "floating_nodes": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "output",
+      "name": "WL-2",
+      "nodes": [
+        {
+          "id": 5,
+          "type": "workspace",
+          "num": 1,
+          "name": "1",
+          "visible": true,
+          "nodes": [
+            {
+              "id": 10,
+              "type": "con",
+              "name": "kitty",
+              "app_id": "kitty",
+              "pid": 101,
+              "focused": true,
+              "urgent": false,
+              "sticky": false,
+              "fullscreen_mode": 1,
+              "rect": { "x": 1210, "y": 10, "width": 1242, "height": 1336 },
+              "nodes": [],
+              "floating_nodes": []
+            }
+          ],
+          "floating_nodes": [
+            {
+              "id": 11,
+              "type": "floating_con",
+              "name": "Friends List",
+              "app_id": null,
+              "window_properties": {
+                "class": "Steam",
+                "instance": "steam",
+                "title": "Friends List"
+              },
+              "pid": 102,
+              "focused": false,
+              "urgent": false,
+              "sticky": true,
+              "fullscreen_mode": 0,
+              "rect": { "x": 1400, "y": 200, "width": 400, "height": 600 },
+              "nodes": [],
+              "floating_nodes": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "output",
+      "name": "WL-1",
+      "nodes": [
+        {
+          "id": 7,
+          "type": "workspace",
+          "num": 2,
+          "name": "2",
+          "visible": true,
+          "nodes": [
+            {
+              "id": 12,
+              "type": "con",
+              "name": "Docs",
+              "app_id": "firefox",
+              "pid": 201,
+              "focused": false,
+              "urgent": true,
+              "sticky": false,
+              "fullscreen_mode": 0,
+              "rect": { "x": 10, "y": 10, "width": 1242, "height": 1336 },
+              "nodes": [],
+              "floating_nodes": []
+            }
+          ],
+          "floating_nodes": []
+        }
+      ]
+    }
+  ]
+}

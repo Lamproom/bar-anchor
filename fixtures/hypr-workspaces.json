@@ -1,0 +1,20 @@
+[
+  {
+    "id": 4,
+    "name": "4",
+    "monitor": "DP-3",
+    "windows": 1,
+    "hasfullscreen": false,
+    "lastwindowtitle": "Editor",
+    "tiledLayout": "scrolling"
+  },
+  {
+    "id": 8,
+    "name": "8",
+    "monitor": "DP-2",
+    "windows": 1,
+    "hasfullscreen": false,
+    "lastwindowtitle": "Browser",
+    "tiledLayout": "scrolling"
+  }
+]

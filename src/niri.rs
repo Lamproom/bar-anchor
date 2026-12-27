@@ -32,12 +32,41 @@ pub fn query(request: &str) -> Result<String> {
 }
 
 #[cfg(unix)]
-fn query_at(path: &std::path::Path, request: &str) -> Result<String> {
+pub(crate) fn query_at(path: &std::path::Path, request: &str) -> Result<String> {
     let mut s = crate::ipc::Timed::connect(path, crate::ipc::TIMEOUT)?;
     s.write_all(format!("{}\n", serde_json::to_string(request)?).as_bytes())?;
     let mut line = String::new();
     BufReader::new(s.take(crate::ipc::MAX_REPLY)).read_line(&mut line)?;
     Ok(line)
+}
+
+#[cfg(unix)]
+pub(crate) fn request_at(path: &std::path::Path, request: &serde_json::Value) -> Result<String> {
+    let mut s = crate::ipc::Timed::connect(path, crate::ipc::TIMEOUT)?;
+    s.write_all(format!("{}\n", serde_json::to_string(request)?).as_bytes())?;
+    let mut line = String::new();
+    BufReader::new(s.take(crate::ipc::MAX_REPLY)).read_line(&mut line)?;
+    Ok(line)
+}
+
+/// Validates a JSON line returned by a niri `Action` request.
+pub fn parse_action_reply(line: &str) -> crate::wm::Result<()> {
+    let v: serde_json::Value = serde_json::from_str(line)
+        .map_err(|e| crate::wm::Error::Parse(format!("niri reply: {e}")))?;
+    if v.get("Ok").is_some() {
+        return Ok(());
+    }
+    if let Some(err) = v.get("Err") {
+        let msg = err
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| err.to_string());
+        return Err(crate::wm::Error::Ipc(format!("niri: {msg}")));
+    }
+    Err(crate::wm::Error::Parse(format!(
+        "unexpected niri reply: {}",
+        line.trim()
+    )))
 }
 
 /// The Wayland display the niri at `socket` serves, from the socket's name

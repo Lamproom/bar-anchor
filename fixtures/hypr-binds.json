@@ -1,0 +1,30 @@
+[
+  {
+    "locked": false,
+    "mouse": false,
+    "release": false,
+    "repeat": false,
+    "has_description": true,
+    "modmask": 64,
+    "submap": "",
+    "key": "Return",
+    "keycode": 0,
+    "description": "Terminal · kitty shell console",
+    "dispatcher": "HL.Dispatcher(exec_cmd)",
+    "arg": "7"
+  },
+  {
+    "locked": true,
+    "mouse": false,
+    "release": false,
+    "repeat": true,
+    "has_description": true,
+    "modmask": 0,
+    "submap": "",
+    "key": "XF86AudioRaiseVolume",
+    "keycode": 0,
+    "description": "Volume up · sound",
+    "dispatcher": "HL.Dispatcher(exec_cmd)",
+    "arg": "8"
+  }
+]

@@ -41,12 +41,26 @@ fn hyprland(dir: &Path, log: Arc<Mutex<Vec<String>>>) {
             let reply = match cmd.as_str() {
                 "j/cursorpos" => r#"{"x":100,"y":5}"#,
                 "j/monitors" => {
-                    r#"[{"name":"DP-1","x":0,"y":0,"width":1000,"height":800,"reserved":[0,30,0,0]},
-                        {"name":"DP-2","x":1000,"y":0,"width":1000,"height":800,"focused":true}]"#
+                    r#"[{"name":"DP-1","x":0,"y":0,"width":1000,"height":800,"reserved":[0,30,0,0],"activeWorkspace":{"id":1,"name":"1"}},
+                        {"name":"DP-2","x":1000,"y":0,"width":1000,"height":800,"focused":true,"activeWorkspace":{"id":2,"name":"2"}}]"#
+                }
+                "j/workspaces" => include_str!("../fixtures/hypr-workspaces.json"),
+                "j/activeworkspace" => {
+                    r#"{"id":2,"name":"2","monitor":"DP-2","windows":1,"hasfullscreen":false,"lastwindowtitle":"shell","tiledLayout":"scrolling"}"#
+                }
+                "j/clients" => include_str!("../fixtures/hypr-clients.json"),
+                "j/activewindow" => {
+                    r#"{"address":"0xaaa","mapped":true,"hidden":false,"visible":true,"at":[10,10],"size":[1260,1380],"workspace":{"id":4,"name":"4"},"monitor":1,"class":"kitty","initialClass":"kitty","title":"shell","pid":100,"focusHistoryID":0}"#
+                }
+                "j/binds" => include_str!("../fixtures/hypr-binds.json"),
+                "j/locked" => r#"{"locked":true}"#,
+                "j/getoption misc:focus_on_activate" => {
+                    r#"{"option":"misc:focus_on_activate","bool":false,"set":true}"#
                 }
                 "j/layers" => {
                     r#"{"DP-1":{"levels":{"2":[{"x":0,"y":0,"w":1000,"h":30,"namespace":"waybar"}]}}}"#
                 }
+                c if c.starts_with("dispatch hl.dsp.window.close(") => "unknown dispatcher",
                 _ => "ok",
             };
             log.lock().unwrap().push(cmd);
@@ -55,7 +69,7 @@ fn hyprland(dir: &Path, log: Arc<Mutex<Vec<String>>>) {
     });
 }
 
-fn sway(path: &Path) {
+fn sway(path: &Path, log: Arc<Mutex<Vec<String>>>) {
     let l = UnixListener::bind(path).unwrap();
     std::thread::spawn(move || {
         for s in l.incoming() {
@@ -64,15 +78,68 @@ fn sway(path: &Path) {
             if s.read_exact(&mut head).is_err() {
                 continue;
             }
-            let body: &[u8] = match head[10] {
-                3 => include_bytes!("../fixtures/sway-outputs.json"),
-                _ => include_bytes!("../fixtures/sway-workspaces.json"),
+            let len = u32::from_ne_bytes([head[6], head[7], head[8], head[9]]) as usize;
+            let mut payload = vec![0u8; len];
+            if len > 0 && s.read_exact(&mut payload).is_err() {
+                continue;
+            }
+            let kind = u32::from_ne_bytes([head[10], head[11], head[12], head[13]]);
+            let body: Vec<u8> = match kind {
+                0 => {
+                    let cmd = String::from_utf8_lossy(&payload).into_owned();
+                    let fail = cmd.contains("fail");
+                    log.lock().unwrap().push(cmd);
+                    if fail {
+                        br#"[{"success":false,"error":"no match"}]"#.to_vec()
+                    } else {
+                        br#"[{"success":true}]"#.to_vec()
+                    }
+                }
+                1 => include_bytes!("../fixtures/sway-workspaces.json").to_vec(),
+                3 => include_bytes!("../fixtures/sway-outputs.json").to_vec(),
+                4 => include_bytes!("../fixtures/sway-tree.json").to_vec(),
+                _ => b"[]".to_vec(),
             };
             let mut out = b"i3-ipc".to_vec();
             out.extend((body.len() as u32).to_ne_bytes());
             out.extend(&head[10..]);
             out.extend(body);
             let _ = s.write_all(&out);
+        }
+    });
+}
+
+fn niri(path: &Path, log: Arc<Mutex<Vec<String>>>, casts_reply: &'static str) {
+    let l = UnixListener::bind(path).unwrap();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            let mut buf = [0; 4096];
+            let n = s.read(&mut buf).unwrap_or(0);
+            if n == 0 {
+                continue;
+            }
+            let line = String::from_utf8_lossy(&buf[..n]).trim().to_owned();
+            log.lock().unwrap().push(line.clone());
+            let raw = match line.as_str() {
+                "\"FocusedOutput\"" => include_str!("../fixtures/niri-focused-output.json"),
+                "\"Outputs\"" => include_str!("../fixtures/niri-outputs.json"),
+                "\"Workspaces\"" => include_str!("../fixtures/niri-workspaces.json"),
+                "\"Windows\"" => include_str!("../fixtures/niri-windows.json"),
+                "\"FocusedWindow\"" => {
+                    r#"{"Ok":{"FocusedWindow":{"id":42,"title":"main.rs","app_id":"kitty","pid":300,"workspace_id":10,"is_focused":true,"is_floating":false,"is_urgent":false}}}"#
+                }
+                "\"Casts\"" => casts_reply,
+                l if l.contains("\"FocusWorkspace\"") && l.contains("99") => {
+                    r#"{"Err":"no such workspace"}"#
+                }
+                _ => r#"{"Ok":"Handled"}"#,
+            };
+            let compact = serde_json::from_str::<serde_json::Value>(raw)
+                .map(|v| serde_json::to_string(&v).unwrap())
+                .unwrap_or_else(|_| raw.to_owned());
+            let _ = s.write_all(compact.as_bytes());
+            let _ = s.write_all(b"\n");
         }
     });
 }
@@ -112,13 +179,67 @@ fn finds_its_way_by_the_environment() {
 
     // sway started inside it.
     let sock = dir.join("sway.sock");
-    sway(&sock);
+    let sway_log = Arc::new(Mutex::new(vec![]));
+    sway(&sock, sway_log.clone());
     set("SWAYSOCK", &sock);
     assert_eq!(bar_anchor::compositor(), Some("Hyprland"));
     set("WAYLAND_DISPLAY", "wayland-2");
     assert_eq!(bar_anchor::compositor(), Some("sway"));
     assert_eq!(monitor(false).as_deref(), Some("WL-2"));
     assert!(bar_anchor::press::watch("drawer", |_| {}).is_none());
+
+    // Typed sway queries, actions, and explicit Unsupported responses.
+    assert_eq!(
+        bar_anchor::compositor_kind(),
+        Some(bar_anchor::Compositor::Sway)
+    );
+    assert_eq!(bar_anchor::monitors().unwrap().len(), 2);
+    assert_eq!(bar_anchor::workspaces().unwrap().len(), 2);
+    assert_eq!(bar_anchor::active_workspace().unwrap().unwrap().id, 1);
+    assert_eq!(bar_anchor::windows().unwrap().len(), 4);
+    assert_eq!(
+        bar_anchor::active_window().unwrap().unwrap().app_id,
+        "kitty"
+    );
+    bar_anchor::switch_workspace(&bar_anchor::WorkspaceRef::Id(2)).unwrap();
+    bar_anchor::focus(&bar_anchor::WindowTarget::Id("10".into())).unwrap();
+    bar_anchor::close(&bar_anchor::WindowTarget::Id("11".into())).unwrap();
+    bar_anchor::move_window(
+        &bar_anchor::WindowTarget::Id("12".into()),
+        &bar_anchor::WorkspaceRef::Name("work".into()),
+        true,
+    )
+    .unwrap();
+    assert!(bar_anchor::binds().unwrap_err().is_unsupported());
+    assert!(bar_anchor::session_locked().unwrap_err().is_unsupported());
+    assert!(
+        bar_anchor::honors_activation()
+            .unwrap_err()
+            .is_unsupported()
+    );
+    assert!(
+        bar_anchor::dispatch_bind("hl.dsp.exit()")
+            .unwrap_err()
+            .is_unsupported()
+    );
+    assert!(matches!(
+        bar_anchor::screencasting().unwrap(),
+        bar_anchor::ScreencastStatus::Unsupported {
+            compositor: bar_anchor::Compositor::Sway,
+            ..
+        }
+    ));
+    assert!(bar_anchor::switch_workspace(&bar_anchor::WorkspaceRef::Name("fail".into())).is_err());
+    {
+        let cmds = sway_log.lock().unwrap();
+        assert!(cmds.iter().any(|c| c == "workspace number 2"));
+        assert!(cmds.iter().any(|c| c == "[con_id=10] focus"));
+        assert!(cmds.iter().any(|c| c == "[con_id=11] kill"));
+        assert!(
+            cmds.iter()
+                .any(|c| c == "[con_id=12] move container to workspace \"work\"; [con_id=12] focus")
+        );
+    }
 
     // It answers but won't say: the outer session's monitors are no help.
     let mute = dir.join("mute.sock");
@@ -140,6 +261,142 @@ fn finds_its_way_by_the_environment() {
     // Drawers go by the runtime folder, or the development one.
     unset("SWAYSOCK");
     set("HYPRLAND_INSTANCE_SIGNATURE", "live");
+    // Typed Hyprland queries, legacy fallback, injection guard, and status checks.
+    assert_eq!(
+        bar_anchor::compositor_kind(),
+        Some(bar_anchor::Compositor::Hyprland)
+    );
+    assert_eq!(bar_anchor::monitors().unwrap().len(), 2);
+    assert_eq!(bar_anchor::workspaces().unwrap().len(), 2);
+    assert_eq!(bar_anchor::active_workspace().unwrap().unwrap().id, 2);
+    assert_eq!(bar_anchor::windows().unwrap().len(), 2);
+    assert_eq!(
+        bar_anchor::active_window().unwrap().unwrap().app_id,
+        "kitty"
+    );
+    assert_eq!(bar_anchor::binds().unwrap().len(), 2);
+    assert!(bar_anchor::session_locked().unwrap());
+    assert!(!bar_anchor::honors_activation().unwrap());
+    assert!(matches!(
+        bar_anchor::screencasting().unwrap(),
+        bar_anchor::ScreencastStatus::EventStreamOnly {
+            compositor: bar_anchor::Compositor::Hyprland
+        }
+    ));
+    bar_anchor::focus(&bar_anchor::WindowTarget::AppId("kitty".into())).unwrap();
+    bar_anchor::close(&bar_anchor::WindowTarget::Id("0xbbb".into())).unwrap();
+    bar_anchor::move_window(
+        &bar_anchor::WindowTarget::Id("0xaaa".into()),
+        &bar_anchor::WorkspaceRef::Id(3),
+        true,
+    )
+    .unwrap();
+    bar_anchor::switch_workspace(&bar_anchor::WorkspaceRef::Id(4)).unwrap();
+    assert!(bar_anchor::focus(&bar_anchor::WindowTarget::Id("0x1;bad".into())).is_err());
+    {
+        let cmds = log.lock().unwrap();
+        assert!(
+            cmds.iter()
+                .any(|c| c == "dispatch hl.dsp.focus({ window = \"address:0xaaa\" })")
+        );
+        // Legacy fallback ran after the fake rejected hl.dsp.window.close.
+        assert!(
+            cmds.iter()
+                .any(|c| c == "dispatch closewindow address:0xbbb")
+        );
+        assert!(cmds.iter().any(|c| {
+            c == "dispatch hl.dsp.window.move({ window = \"address:0xaaa\", workspace = 3, follow = true })"
+        }));
+        assert!(
+            cmds.iter()
+                .any(|c| c == "dispatch hl.dsp.focus({ workspace = 4 })")
+        );
+    }
+
+    // Daemon-resilient discovery when HYPRLAND_INSTANCE_SIGNATURE is stale or unset.
+    set("HYPRLAND_INSTANCE_SIGNATURE", "dead");
+    assert_eq!(
+        bar_anchor::hypr::socket().as_deref(),
+        Some(dir.join("hypr/live/.socket.sock").as_path())
+    );
+    assert_eq!(
+        bar_anchor::hypr::event_socket().as_deref(),
+        Some(dir.join("hypr/live/.socket2.sock").as_path())
+    );
+    assert_eq!(bar_anchor::compositor(), Some("Hyprland"));
+    unset("HYPRLAND_INSTANCE_SIGNATURE");
+    assert_eq!(bar_anchor::compositor(), Some("Hyprland"));
+    assert_eq!(bar_anchor::monitors().unwrap().len(), 2);
+    set("HYPRLAND_INSTANCE_SIGNATURE", "live");
+
+    // niri typed queries, actions, Casts, and explicit Unsupported responses.
+    let niri_sock = dir.join("niri.wayland-1.4242.sock");
+    let niri_log = Arc::new(Mutex::new(vec![]));
+    niri(
+        &niri_sock,
+        niri_log.clone(),
+        include_str!("../fixtures/niri-casts.json"),
+    );
+    set("NIRI_SOCKET", &niri_sock);
+    unset("HYPRLAND_INSTANCE_SIGNATURE");
+    assert_eq!(bar_anchor::compositor(), Some("niri"));
+    assert_eq!(bar_anchor::monitors().unwrap().len(), 1);
+    assert_eq!(bar_anchor::workspaces().unwrap().len(), 2);
+    assert_eq!(bar_anchor::active_workspace().unwrap().unwrap().id, 1);
+    assert_eq!(bar_anchor::windows().unwrap().len(), 2);
+    assert_eq!(
+        bar_anchor::active_window().unwrap().unwrap().app_id,
+        "kitty"
+    );
+    assert_eq!(
+        bar_anchor::screencasting().unwrap(),
+        bar_anchor::ScreencastStatus::Active { count: 1 }
+    );
+    bar_anchor::focus(&bar_anchor::WindowTarget::Id("42".into())).unwrap();
+    bar_anchor::close(&bar_anchor::WindowTarget::Id("43".into())).unwrap();
+    bar_anchor::move_window(
+        &bar_anchor::WindowTarget::Id("42".into()),
+        &bar_anchor::WorkspaceRef::Id(2),
+        false,
+    )
+    .unwrap();
+    bar_anchor::switch_workspace(&bar_anchor::WorkspaceRef::Id(1)).unwrap();
+    assert!(bar_anchor::switch_workspace(&bar_anchor::WorkspaceRef::Id(99)).is_err());
+    assert!(bar_anchor::binds().unwrap_err().is_unsupported());
+    assert!(bar_anchor::session_locked().unwrap_err().is_unsupported());
+    assert!(
+        bar_anchor::honors_activation()
+            .unwrap_err()
+            .is_unsupported()
+    );
+    assert!(
+        bar_anchor::dispatch_bind("hl.dsp.exit()")
+            .unwrap_err()
+            .is_unsupported()
+    );
+    {
+        let reqs = niri_log.lock().unwrap();
+        assert!(
+            reqs.iter()
+                .any(|r| r.contains("\"FocusWindow\":{\"id\":42}"))
+        );
+        assert!(
+            reqs.iter()
+                .any(|r| r.contains("\"CloseWindow\":{\"id\":43}"))
+        );
+        assert!(reqs.iter().any(|r| {
+            r.contains("\"MoveWindowToWorkspace\"")
+                && r.contains("\"window_id\":42")
+                && r.contains("\"focus\":false")
+        }));
+        assert!(
+            reqs.iter()
+                .any(|r| r.contains("\"FocusWorkspace\":{\"reference\":{\"Index\":1}}"))
+        );
+    }
+    unset("NIRI_SOCKET");
+    set("HYPRLAND_INSTANCE_SIGNATURE", "live");
+
     let usual = dir.join("bar-anchor/drawers");
     assert_eq!(bar_anchor::drawers::dir(), Some(usual.clone()));
     set("BAR_ANCHOR_RUNTIME_DIR", "");

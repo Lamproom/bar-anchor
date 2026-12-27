@@ -1,0 +1,24 @@
+{
+  "Ok": {
+    "Workspaces": [
+      {
+        "id": 10,
+        "idx": 1,
+        "name": "code",
+        "output": "DP-1",
+        "is_active": true,
+        "is_focused": true,
+        "is_urgent": false
+      },
+      {
+        "id": 20,
+        "idx": 2,
+        "name": null,
+        "output": "DP-1",
+        "is_active": false,
+        "is_focused": false,
+        "is_urgent": true
+      }
+    ]
+  }
+}

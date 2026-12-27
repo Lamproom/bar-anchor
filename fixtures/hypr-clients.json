@@ -1,0 +1,38 @@
+[
+  {
+    "address": "0xaaa",
+    "mapped": true,
+    "hidden": false,
+    "visible": true,
+    "at": [10, 10],
+    "size": [1260, 1380],
+    "workspace": { "id": 4, "name": "4" },
+    "monitor": 1,
+    "floating": false,
+    "pinned": false,
+    "fullscreen": 0,
+    "class": "kitty",
+    "initialClass": "kitty",
+    "title": "shell",
+    "pid": 100,
+    "focusHistoryID": 0
+  },
+  {
+    "address": "0xbbb",
+    "mapped": true,
+    "hidden": false,
+    "visible": true,
+    "at": [2570, 10],
+    "size": [1260, 1380],
+    "workspace": { "id": 8, "name": "8" },
+    "monitor": 0,
+    "floating": false,
+    "pinned": false,
+    "fullscreen": false,
+    "class": "google-chrome",
+    "initialClass": "Google-chrome",
+    "title": "Docs",
+    "pid": 200,
+    "focusHistoryID": 1
+  }
+]

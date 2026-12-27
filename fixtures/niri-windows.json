@@ -1,0 +1,38 @@
+{
+  "Ok": {
+    "Windows": [
+      {
+        "id": 42,
+        "title": "main.rs",
+        "app_id": "kitty",
+        "pid": 300,
+        "workspace_id": 10,
+        "is_focused": true,
+        "is_floating": false,
+        "is_urgent": false,
+        "focus_timestamp": { "secs": 200, "nanos": 0 },
+        "layout": {
+          "tile_pos_in_workspace_view": [0.0, 36.0],
+          "window_offset_in_tile": [0.0, 4.0],
+          "window_size": [960.0, 1000.0],
+          "tile_size": [960.0, 1008.0]
+        }
+      },
+      {
+        "id": 43,
+        "title": "Chat",
+        "app_id": "Slack",
+        "pid": 301,
+        "workspace_id": 10,
+        "is_focused": false,
+        "is_floating": true,
+        "is_urgent": false,
+        "focus_timestamp": { "secs": 150, "nanos": 0 },
+        "layout": {
+          "tile_pos_in_workspace_view": null,
+          "window_size": [800.0, 600.0]
+        }
+      }
+    ]
+  }
+}
