@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Pre-push gate for bar-anchor itself (no GitHub Actions CI).
-# Checks rustfmt, default and --features gtk clippy/tests, cross-target clippy
-# for Windows and macOS, and rustdoc. Skips build/test on docs-only pushes.
+# Checks rustfmt, clippy and tests by default and with --features
+# gtk,screencast (Linux), cross-target clippy for Windows and macOS with and
+# without --features screencast (a stub there), and rustdoc. Skips build/test
+# on docs-only pushes.
 # The checks after rustfmt are one heavy job, `pre-push --checks`, handed to
 # lowprio, so they run on a Switchyard place (.yard.toml's [remote]) as the
 # shared tools/pre-push does; `--checks` reads no git.
@@ -76,17 +78,19 @@ echo "pre-push: test (default)" >&2
 cargo test --locked
 
 if [[ "$(uname -s)" == Linux ]]; then
-  echo "pre-push: clippy (gtk)" >&2
-  cargo clippy --all-targets --features gtk --locked -- -D warnings
+  echo "pre-push: clippy (gtk,screencast)" >&2
+  cargo clippy --all-targets --features gtk,screencast --locked -- -D warnings
 
-  echo "pre-push: test (gtk)" >&2
-  cargo test --features gtk --locked
+  echo "pre-push: test (gtk,screencast)" >&2
+  cargo test --features gtk,screencast --locked
 fi
 
 for target in x86_64-pc-windows-gnu aarch64-apple-darwin; do
   if rustup target list --installed | grep -qx "$target"; then
     echo "pre-push: clippy ($target)" >&2
     cargo clippy --all-targets --locked --target "$target" -- -D warnings
+    echo "pre-push: clippy ($target, screencast)" >&2
+    cargo clippy --all-targets --features screencast --locked --target "$target" -- -D warnings
   else
     echo "pre-push: skipped $target; run rustup target add $target to check it" >&2
   fi
@@ -94,3 +98,7 @@ done
 
 echo "pre-push: rustdoc" >&2
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
+if [[ "$(uname -s)" == Linux ]]; then
+  echo "pre-push: rustdoc (all features)" >&2
+  RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --locked
+fi

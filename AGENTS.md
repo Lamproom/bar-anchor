@@ -8,10 +8,11 @@ release plumbing. Each pins it by git tag. Signal Box
 Go.
 
 - Before a commit: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`
-  and `cargo test --locked`, both again with `--features gtk` (Linux), and
-  `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked`. There is no GitHub
-  Actions CI; `.githooks/pre-push` runs these checks on push, and
-  `tools/release.sh` builds local releases for apps using `release.toml`.
+  and `cargo test --locked`, both again with `--features gtk,screencast` (Linux),
+  and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked`, again with
+  `--all-features` (Linux). There is no GitHub Actions CI; `.githooks/pre-push`
+  runs these checks on push, and `tools/release.sh` builds local releases for
+  apps using `release.toml`.
   Always build `--locked`, so a version bump commits `Cargo.lock` too.
 - Tests use fake compositors on sockets in a scratch folder. Never point one
   at the running session.
