@@ -8,9 +8,9 @@
 # files are untracked and not ignored, so a `yard exec` sends them along with
 # the tree: on a place (the repo's .yard.toml has [remote]) the step runs in
 # the repo's docker/yard.Dockerfile, the shared builder, and what it makes
-# comes back through `[remote].outputs` (.yard-out). Here, the glibc step
-# runs itself again in that image under Docker, so release binaries keep the
-# Ubuntu 24.04 glibc floor wherever they are built.
+# comes back through `[remote].outputs` (.yard-out). Outside the builder image, each
+# step runs itself again in that image under Docker, so linux-gnu keeps the
+# Ubuntu 24.04 glibc floor and musl/windows have the pinned cross-compilers.
 #
 # Each step leaves its result in .yard-out:
 #   linux-gnu  <name>-x86_64-unknown-linux-gnu.tar.gz, smoke-tested in the image
@@ -61,26 +61,36 @@ smoke() {
 }
 
 case "$mode" in
+  linux-gnu|musl|windows) ;;
+  *)
+    echo "error: unknown step $mode (linux-gnu, musl or windows)" >&2
+    exit 2
+    ;;
+esac
+
+if [[ -z ${LAMPROOM_BUILDER:-} ]]; then
+  # Outside the builder image: run this same step inside it.
+  image="lamproom-builder:$(sha256sum "$LOCAL_DOCKERFILE" | cut -c1-12)"
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    echo "==> Building Docker image $image"
+    docker build -t "$image" -f "$LOCAL_DOCKERFILE" "$(dirname "$LOCAL_DOCKERFILE")"
+  fi
+  mkdir -p "$LOCAL_CACHE/cargo" "$LOCAL_CACHE/target/$NAME"
+  exec docker run --rm \
+    --user "$(id -u):$(id -g)" \
+    -v "$PWD:/work" \
+    -v "$LOCAL_CACHE/cargo:/cargo" \
+    -v "$LOCAL_CACHE/target/$NAME:/target" \
+    -w /work \
+    -e CARGO_HOME=/cargo \
+    -e XWIN_CACHE_DIR=/cargo/xwin \
+    -e CARGO_TARGET_DIR=/target \
+    -e HOME=/tmp \
+    "$image" bash .lamproom-release.sh "$mode"
+fi
+
+case "$mode" in
   linux-gnu)
-    if [[ -z ${LAMPROOM_BUILDER:-} ]]; then
-      # Here, outside the builder image: run this same step inside it.
-      image="lamproom-builder:$(sha256sum "$LOCAL_DOCKERFILE" | cut -c1-12)"
-      if ! docker image inspect "$image" >/dev/null 2>&1; then
-        echo "==> Building Docker image $image"
-        docker build -t "$image" -f "$LOCAL_DOCKERFILE" "$(dirname "$LOCAL_DOCKERFILE")"
-      fi
-      mkdir -p "$LOCAL_CACHE/cargo" "$LOCAL_CACHE/target/$NAME"
-      exec docker run --rm \
-        --user "$(id -u):$(id -g)" \
-        -v "$PWD:/work" \
-        -v "$LOCAL_CACHE/cargo:/cargo" \
-        -v "$LOCAL_CACHE/target/$NAME:/target" \
-        -w /work \
-        -e CARGO_HOME=/cargo \
-        -e CARGO_TARGET_DIR=/target \
-        -e HOME=/tmp \
-        "$image" bash .lamproom-release.sh linux-gnu
-    fi
     target=x86_64-unknown-linux-gnu
     cargo build --release --locked --target "$target" "${BUILD_ARGS[@]}"
     OUT="$target_dir/$target/release"
