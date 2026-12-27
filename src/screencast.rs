@@ -112,13 +112,36 @@ impl NodeInfo {
     /// niri, GNOME and KDE set no `media.class` on their casts, so PipeWire
     /// calls them `Stream/Output/Video`, as it does a video player's output.
     /// The stream's name tells them apart: `niri-screen-cast-src`,
-    /// `meta-screen-cast-src`, `kwin-screencast-DP-1`.
+    /// `meta-screen-cast-src`, `kwin-screencast-DP-1`. A player's stream is
+    /// named after what it plays, so "screencast" somewhere in the name only
+    /// counts on a compositor's or portal's own node.
     fn is_cast_stream(&self) -> bool {
+        // The class comes first: a call or recorder that takes the screen in
+        // has the role `Screen` too.
         if self.class != "Stream/Output/Video" {
             return false;
         }
-        let name = self.media_name.to_ascii_lowercase();
-        name.contains("screen-cast") || name.contains("screencast")
+        if self.role.eq_ignore_ascii_case("screen") {
+            return true;
+        }
+        let stream = self.media_name.to_ascii_lowercase();
+        [
+            "niri-screen-cast",
+            "meta-screen-cast",
+            "kwin-screencast",
+            "mutter.screencast",
+        ]
+        .iter()
+        .any(|p| stream.starts_with(p))
+            || (self.is_compositor()
+                && (stream.contains("screen-cast") || stream.contains("screencast")))
+    }
+
+    /// Whether the node is named after a compositor or a portal.
+    fn is_compositor(&self) -> bool {
+        let name = self.name.to_ascii_lowercase();
+        matches!(name.as_str(), "niri" | "gnome-shell" | "kwin_wayland")
+            || name.starts_with("xdg-desktop-portal-")
     }
 
     /// Whether this node takes video in: a call, a recorder.
@@ -963,12 +986,42 @@ mod tests {
 
     #[test]
     fn a_player_s_output_is_not_the_screen() {
-        let mpv = [
-            ("media.class", "Stream/Output/Video"),
-            ("node.name", "mpv"),
-            ("media.name", "holiday.mkv"),
-        ];
-        assert_eq!(linked(node(NodeState::Running, &mpv)).state(), Inactive);
+        for (name, media) in [
+            ("mpv", "holiday.mkv"),
+            ("mpv", "demo-screencast.mkv"),
+            ("firefox", "How to record a screencast"),
+            ("firefox", "niri vs GNOME: which screen-cast is better"),
+        ] {
+            let player = [
+                ("media.class", "Stream/Output/Video"),
+                ("node.name", name),
+                ("media.name", media),
+            ];
+            let player = node(NodeState::Running, &player);
+            assert_eq!(linked(player).state(), Inactive, "{name} {media}");
+        }
+    }
+
+    #[test]
+    fn a_stream_s_role_or_compositor_marks_a_cast() {
+        const OUT: (&str, &str) = ("media.class", "Stream/Output/Video");
+        for (name, props) in [
+            ("wayfire", [OUT, ("media.role", "Screen")]),
+            (
+                "xdg-desktop-portal-cosmic",
+                [OUT, ("media.name", "cosmic-screencast")],
+            ),
+        ] {
+            let mut source = node(NodeState::Running, &props);
+            source.name = name.into();
+            assert_eq!(linked(source).state(), active(name));
+        }
+        // What takes the screen in has the role too.
+        let mut g = Graph::default();
+        let mut call = chrome();
+        call.role = "Screen".into();
+        g.insert_node(20, call);
+        assert_eq!(g.state(), Inactive);
     }
 
     #[test]
