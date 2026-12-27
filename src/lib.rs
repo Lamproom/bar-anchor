@@ -16,6 +16,8 @@
 //! With the `gtk` feature, `outside` builds on it: a click outside the
 //! panel closes the drawer and still lands where it was aimed.
 //!
+//! [`screencast`] says whether the screen is shared or recorded.
+//!
 //! This crate started as Switchyard's anchoring code and keeps its [`Anchor`]
 //! wire format.
 
@@ -48,6 +50,7 @@ pub mod palette;
 mod place;
 #[cfg(unix)]
 pub mod press;
+pub mod screencast;
 #[cfg(target_os = "linux")]
 pub mod setup;
 #[cfg(all(target_os = "linux", feature = "gtk"))]

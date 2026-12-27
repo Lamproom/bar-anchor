@@ -18,6 +18,8 @@ toml = "1"
 [features]
 # The GTK4 layer-shell half of a drawer (`outside`). Linux only.
 gtk = ["dep:gtk", "dep:gtk4-layer-shell", "dep:async-channel", "dep:glib-unix", "dep:libc"]
+# The PipeWire half of `screencast`. Linux only; a stub elsewhere.
+screencast = ["dep:pipewire"]
 
 [target.'cfg(unix)'.dependencies]
 socket2 = "0.6"
@@ -28,3 +30,4 @@ gtk4-layer-shell = { version = "0.8", optional = true }
 async-channel = { version = "2", optional = true }
 glib-unix = { version = "0.22", optional = true }
 libc = { version = "0.2", optional = true }
+pipewire = { version = "0.10", optional = true }

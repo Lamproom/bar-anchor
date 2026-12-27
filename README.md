@@ -143,6 +143,20 @@ control socket, and handing a second launch's request to the first) and
 tools/open-cost --process tannoy-board --show 'tannoy show' --hide 'tannoy hide'
 ```
 
+## Whether the screen is shared
+
+`screencast::watch` calls back when a screen share or recording starts or
+stops, on any compositor. With the `screencast` feature (Linux, needs
+libpipewire) it follows PipeWire's graph, telling casts from cameras; it also
+asks Logbook, whose screen captures PipeWire never sees. When PipeWire goes
+away it says so (`pw_connected`, `error`) and reconnects.
+
+```rust
+let watch = bar_anchor::screencast::watch(move |u| {
+    let _ = tx.send_blocking(Msg::Screen(u.is_active())); // on a worker thread
+}); // dropping it stops it
+```
+
 ## Starting at login
 
 `setup` writes systemd user units (Linux, no GTK), so every app's `setup`
