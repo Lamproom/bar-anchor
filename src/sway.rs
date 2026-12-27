@@ -86,6 +86,16 @@ pub(crate) fn send_at(path: &std::path::Path, kind: u32, payload: &[u8]) -> Resu
     Ok(String::from_utf8(body)?)
 }
 
+/// Ends the sway session. sway may be gone before it replies.
+#[cfg(unix)]
+pub(crate) fn exit_at(path: &std::path::Path) -> crate::wm::Result<()> {
+    match send_at(path, RUN_COMMAND, b"exit") {
+        Ok(reply) => parse_command_reply(&reply),
+        Err(e) if crate::ipc::hung_up(&e) => Ok(()),
+        Err(e) => Err(crate::wm::Error::Ipc(format!("sway exit: {e:#}"))),
+    }
+}
+
 #[cfg(any(unix, test))]
 #[derive(Debug, Deserialize)]
 struct CommandResult {

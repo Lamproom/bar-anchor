@@ -228,6 +228,22 @@ pub(crate) fn dispatch_with_fallback_at(
     }
 }
 
+/// Ends the Hyprland session. Hyprland may be gone before it replies, which
+/// is no reason to try the legacy form.
+#[cfg(unix)]
+pub(crate) fn exit_at(path: &Path) -> crate::wm::Result<()> {
+    let mut refused = String::new();
+    for cmd in ["dispatch hl.dsp.exit()", "dispatch exit"] {
+        match query_at(path, cmd) {
+            Ok(reply) if matches!(reply.trim(), "" | "ok") => return Ok(()),
+            Ok(reply) => refused = reply.trim().to_owned(),
+            Err(e) if crate::ipc::hung_up(&e) => return Ok(()),
+            Err(e) => return Err(crate::wm::Error::Ipc(format!("Hyprland exit: {e:#}"))),
+        }
+    }
+    Err(crate::wm::Error::Ipc(format!("Hyprland: {refused}")))
+}
+
 /// Whether `addr` is a safe Hyprland hex window address (`0x...`).
 pub fn valid_address(addr: &str) -> bool {
     addr.strip_prefix("0x")

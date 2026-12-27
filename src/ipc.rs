@@ -71,6 +71,17 @@ pub(crate) fn answers(path: &Path) -> bool {
     Timed::connect(path, TIMEOUT).is_ok()
 }
 
+/// Whether an exchange failed because the peer went away in the middle of it,
+/// as a compositor told to exit may.
+pub(crate) fn hung_up(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<Error>().is_some_and(|e| {
+        matches!(
+            e.kind(),
+            ErrorKind::ConnectionReset | ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof
+        )
+    })
+}
+
 fn left(until: Instant) -> Result<Duration> {
     let left = until.saturating_duration_since(Instant::now());
     if left.is_zero() {

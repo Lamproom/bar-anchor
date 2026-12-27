@@ -65,8 +65,8 @@ use std::path::PathBuf;
 pub use wm::{
     Bind, Compositor, Error as WmError, Monitor, ScreencastEvent, ScreencastStatus, Window,
     WindowTarget, Workspace, WorkspaceRef, WorkspaceTag, active_window, active_workspace, binds,
-    close, compositor_kind, dispatch_bind, focus, honors_activation, monitors, move_window,
-    screencasting, session_locked, switch_workspace, windows, workspaces,
+    close, compositor_kind, dispatch_bind, exit_session, focus, honors_activation, monitors,
+    move_window, screencasting, session_locked, switch_workspace, windows, workspaces,
 };
 
 /// The screen edge the bar is on.

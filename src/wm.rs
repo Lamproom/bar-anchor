@@ -572,6 +572,28 @@ pub fn switch_workspace(workspace: &WorkspaceRef) -> Result<()> {
     }
 }
 
+/// Ends the compositor's session, without asking. Everything in it closes.
+pub fn exit_session() -> Result<()> {
+    #[cfg(unix)]
+    {
+        let (kind, sock) = active()?;
+        exit_session_at(kind, &sock)
+    }
+    #[cfg(not(unix))]
+    {
+        Err(Error::NoCompositor)
+    }
+}
+
+#[cfg(unix)]
+fn exit_session_at(kind: Compositor, sock: &Path) -> Result<()> {
+    match kind {
+        Compositor::Hyprland => hypr::exit_at(sock),
+        Compositor::Sway => sway::exit_at(sock),
+        Compositor::Niri => niri::exit_at(sock),
+    }
+}
+
 /// Lists compositor keybinds enriched with Lua dispatcher expressions when available.
 pub fn binds() -> Result<Vec<Bind>> {
     #[cfg(unix)]
@@ -2073,5 +2095,72 @@ mod tests {
         );
         assert!(niri::parse_action_reply(r#"{"Ok":"Handled"}"#).is_ok());
         assert!(niri::parse_action_reply(r#"{"Err":"boom"}"#).is_err());
+    }
+
+    /// Runs `exit_session_at` against a compositor that answers each request
+    /// with the next reply, hanging up on an empty one. Returns what it was
+    /// asked.
+    #[cfg(unix)]
+    fn exit_with(kind: Compositor, replies: &'static [&'static [u8]]) -> (Result<()>, Vec<String>) {
+        use std::io::{Read, Write};
+        let dir = crate::testing::Scratch::new("exit");
+        let path = dir.join("s.sock");
+        let l = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let t = std::thread::spawn(move || {
+            replies
+                .iter()
+                .map(|reply| {
+                    let (mut s, _) = l.accept().unwrap();
+                    let mut buf = [0u8; 256];
+                    let n = s.read(&mut buf).unwrap();
+                    s.write_all(reply).unwrap();
+                    String::from_utf8_lossy(&buf[..n]).into_owned()
+                })
+                .collect()
+        });
+        let result = exit_session_at(kind, &path);
+        (result, t.join().unwrap())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ends_a_hyprland_session() {
+        let (r, asked) = exit_with(Compositor::Hyprland, &[b"ok"]);
+        assert_eq!((r, asked), (Ok(()), vec!["dispatch hl.dsp.exit()".into()]));
+        // Gone before it replied: not asked again.
+        let (r, asked) = exit_with(Compositor::Hyprland, &[b""]);
+        assert_eq!((r, asked.len()), (Ok(()), 1));
+        let (r, asked) = exit_with(Compositor::Hyprland, &[b"Invalid dispatcher", b"ok"]);
+        assert_eq!((r, asked[1].as_str()), (Ok(()), "dispatch exit"));
+        let (r, _) = exit_with(Compositor::Hyprland, &[b"Invalid dispatcher", b"no"]);
+        assert_eq!(r, Err(Error::Ipc("Hyprland: no".into())));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ends_a_niri_session() {
+        let (r, asked) = exit_with(Compositor::Niri, &[b"{\"Ok\":\"Handled\"}\n"]);
+        assert_eq!(r, Ok(()));
+        assert_eq!(
+            asked,
+            ["{\"Action\":{\"Quit\":{\"skip_confirmation\":true}}}\n"]
+        );
+        assert_eq!(exit_with(Compositor::Niri, &[b""]).0, Ok(()));
+        assert!(
+            exit_with(Compositor::Niri, &[b"{\"Err\":\"no\"}\n"])
+                .0
+                .is_err()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ends_a_sway_session() {
+        // Gone before it replied.
+        let (r, asked) = exit_with(Compositor::Sway, &[b""]);
+        assert_eq!(r, Ok(()));
+        let asked = asked[0].as_bytes();
+        assert!(asked.starts_with(b"i3-ipc") && asked.ends_with(b"exit"));
+        assert_eq!(asked.len(), 18);
     }
 }

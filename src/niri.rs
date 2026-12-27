@@ -49,6 +49,19 @@ pub(crate) fn request_at(path: &std::path::Path, request: &serde_json::Value) ->
     Ok(line)
 }
 
+/// Ends the niri session without its confirmation dialog. niri may be gone
+/// before it replies.
+#[cfg(unix)]
+pub(crate) fn exit_at(path: &std::path::Path) -> crate::wm::Result<()> {
+    let quit = serde_json::json!({ "Action": { "Quit": { "skip_confirmation": true } } });
+    match request_at(path, &quit) {
+        Ok(reply) if reply.is_empty() => Ok(()),
+        Ok(reply) => parse_action_reply(&reply),
+        Err(e) if crate::ipc::hung_up(&e) => Ok(()),
+        Err(e) => Err(crate::wm::Error::Ipc(format!("niri exit: {e:#}"))),
+    }
+}
+
 /// Validates a JSON line returned by a niri `Action` request.
 pub fn parse_action_reply(line: &str) -> crate::wm::Result<()> {
     let v: serde_json::Value = serde_json::from_str(line)
