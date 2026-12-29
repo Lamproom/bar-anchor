@@ -503,6 +503,33 @@ pub const APPS: &[AppSpec] = &[
         quiet_classes: &["recording", "off"],
     },
     AppSpec {
+        id: "freight",
+        name: "Freight",
+        repo: "https://github.com/Lamproom/freight",
+        package: "lamproom-freight-bin",
+        role: AppRole::Lamp,
+        binary: "freight",
+        board_binary: Some("freight-board"),
+        drawer_socket: Some("freight"),
+        daemon_socket: Some("freight/freight.sock"),
+        service: Some("freight.service"),
+        service_tier: ServiceTier::ShellDependent,
+        auto_enable_service: true,
+        doctor_cmd: &["freight", "doctor"],
+        fallback_doctor_cmd: &[],
+        setup_hint: None,
+        group: "desk",
+        fallback_icon: "\u{25a3}",
+        on_click: "freight toggle",
+        on_click_right: Some("freight open"),
+        on_click_middle: Some("freight undo"),
+        on_scroll_up: None,
+        on_scroll_down: None,
+        max_length: 20,
+        quiet_in: Some("desk"),
+        quiet_classes: &["quiet", "idle"],
+    },
+    AppSpec {
         id: "timetable",
         name: "Timetable",
         repo: "https://github.com/Lamproom/timetable",
@@ -576,9 +603,9 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_has_seventeen_lamps_and_one_host() {
-        assert_eq!(APPS.len(), 18);
-        assert_eq!(lamps().count(), 17);
+    fn catalog_has_eighteen_lamps_and_one_host() {
+        assert_eq!(APPS.len(), 19);
+        assert_eq!(lamps().count(), 18);
         assert_eq!(APPS.iter().filter(|s| s.role == AppRole::Host).count(), 1);
         assert_eq!(find("gantry").map(|s| s.role), Some(AppRole::Host));
         assert_eq!(
