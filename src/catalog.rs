@@ -450,7 +450,7 @@ pub const APPS: &[AppSpec] = &[
     },
     AppSpec {
         id: "depot",
-        name: "Theme",
+        name: "Depot",
         repo: "https://github.com/Lamproom/depot",
         package: "lamproom-depot-bin",
         role: AppRole::Lamp,
@@ -465,7 +465,7 @@ pub const APPS: &[AppSpec] = &[
         fallback_doctor_cmd: &[],
         setup_hint: None,
         group: "desk",
-        fallback_icon: "\u{25d0}",
+        fallback_icon: "\u{2699}\u{fe0e}",
         on_click: "lamproom toggle",
         on_click_right: Some("lamproom theme next"),
         on_click_middle: Some("lamproom theme flip"),

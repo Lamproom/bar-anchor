@@ -31,6 +31,21 @@ pub fn query(request: &str) -> Result<String> {
     query_at(&path, request)
 }
 
+/// Sends one JSON request object to the active niri IPC socket and returns the
+/// raw reply line.
+#[cfg(not(unix))]
+pub fn request(_req: &serde_json::Value) -> Result<String> {
+    Err(anyhow!("niri only runs on Linux"))
+}
+
+/// Sends one JSON request object to the active niri IPC socket and returns the
+/// raw reply line.
+#[cfg(unix)]
+pub fn request(req: &serde_json::Value) -> Result<String> {
+    let path = socket().ok_or_else(|| anyhow!("not running under niri"))?;
+    request_at(&path, req)
+}
+
 #[cfg(unix)]
 pub(crate) fn query_at(path: &std::path::Path, request: &str) -> Result<String> {
     request_at(path, &request.into())

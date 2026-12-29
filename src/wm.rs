@@ -113,6 +113,160 @@ pub struct Monitor {
     pub special_workspace: Option<WorkspaceTag>,
 }
 
+/// One advertised physical display mode (resolution + refresh rate in millihertz).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutputMode {
+    pub width: u32,
+    pub height: u32,
+    pub refresh_mhz: u32,
+    pub preferred: bool,
+    pub current: bool,
+}
+
+impl OutputMode {
+    /// Formats this mode as `WxH@Hz.mmm` for KDL/config output.
+    pub fn format_kdl(&self) -> String {
+        let hz = self.refresh_mhz / 1000;
+        let mhz = self.refresh_mhz % 1000;
+        format!("{}x{}@{hz}.{mhz:03}", self.width, self.height)
+    }
+
+    /// Parses `WxH@Hz` or `WxH` into `(width, height, refresh_mhz)`.
+    pub fn parse_spec(spec: &str) -> Option<(u32, u32, Option<u32>)> {
+        let trimmed = spec.trim().trim_end_matches("Hz").trim_end_matches("hz");
+        let (res, rate_s) = match trimmed.split_once('@') {
+            Some((r, hz)) => (r.trim(), Some(hz.trim())),
+            None => (trimmed, None),
+        };
+        let (ws, hs) = res.split_once('x').or_else(|| res.split_once('X'))?;
+        let width: u32 = ws.trim().parse().ok().filter(|&v| v > 0)?;
+        let height: u32 = hs.trim().parse().ok().filter(|&v| v > 0)?;
+        let refresh_mhz = match rate_s {
+            Some(rs) => {
+                let hz: f64 = rs
+                    .parse()
+                    .ok()
+                    .filter(|v: &f64| v.is_finite() && *v > 0.0)?;
+                Some((hz * 1000.0).round() as u32)
+            }
+            None => None,
+        };
+        Some((width, height, refresh_mhz))
+    }
+}
+
+/// Output rotation and reflection normalized across compositors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum OutputTransform {
+    #[default]
+    Normal,
+    #[serde(rename = "90")]
+    Rotate90,
+    #[serde(rename = "180")]
+    Rotate180,
+    #[serde(rename = "270")]
+    Rotate270,
+    Flipped,
+    #[serde(rename = "flipped-90")]
+    Flipped90,
+    #[serde(rename = "flipped-180")]
+    Flipped180,
+    #[serde(rename = "flipped-270")]
+    Flipped270,
+}
+
+impl OutputTransform {
+    pub const ALL: [Self; 8] = [
+        Self::Normal,
+        Self::Rotate90,
+        Self::Rotate180,
+        Self::Rotate270,
+        Self::Flipped,
+        Self::Flipped90,
+        Self::Flipped180,
+        Self::Flipped270,
+    ];
+
+    /// KDL transform token used by niri config files.
+    pub fn kdl_name(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Rotate90 => "90",
+            Self::Rotate180 => "180",
+            Self::Rotate270 => "270",
+            Self::Flipped => "flipped",
+            Self::Flipped90 => "flipped-90",
+            Self::Flipped180 => "flipped-180",
+            Self::Flipped270 => "flipped-270",
+        }
+    }
+
+    /// JSON variant string expected by niri `OutputAction::Transform`.
+    pub fn niri_ipc_name(self) -> &'static str {
+        match self {
+            Self::Normal => "Normal",
+            Self::Rotate90 => "90",
+            Self::Rotate180 => "180",
+            Self::Rotate270 => "270",
+            Self::Flipped => "Flipped",
+            Self::Flipped90 => "Flipped90",
+            Self::Flipped180 => "Flipped180",
+            Self::Flipped270 => "Flipped270",
+        }
+    }
+
+    /// Transform token expected by sway IPC and config.
+    pub fn sway_name(self) -> &'static str {
+        self.kdl_name()
+    }
+
+    /// Returns true when width and height swap in logical space.
+    pub fn swaps_axes(self) -> bool {
+        matches!(
+            self,
+            Self::Rotate90 | Self::Rotate270 | Self::Flipped90 | Self::Flipped270
+        )
+    }
+
+    /// Parses transform names emitted by niri, sway, or Hyprland.
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "normal" | "0" => Self::Normal,
+            "90" | "_90" | "1" => Self::Rotate90,
+            "180" | "_180" | "2" => Self::Rotate180,
+            "270" | "_270" | "3" => Self::Rotate270,
+            "flipped" | "4" => Self::Flipped,
+            "flipped-90" | "flipped90" | "5" => Self::Flipped90,
+            "flipped-180" | "flipped180" | "6" => Self::Flipped180,
+            "flipped-270" | "flipped270" | "7" => Self::Flipped270,
+            _ => Self::Normal,
+        }
+    }
+}
+
+/// Hardware-level output descriptor normalized across niri, sway, and Hyprland.
+/// Includes disabled outputs when the compositor reports them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutputInfo {
+    pub name: String,
+    pub make: String,
+    pub model: String,
+    pub serial: Option<String>,
+    pub physical_mm: Option<[u32; 2]>,
+    pub enabled: bool,
+    pub focused: bool,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
+    pub transform: OutputTransform,
+    pub vrr_supported: bool,
+    pub vrr_enabled: bool,
+    pub modes: Vec<OutputMode>,
+}
+
 /// Workspace description normalized across Hyprland, sway, and niri.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workspace {
@@ -277,6 +431,31 @@ fn niri_act(sock: &Path, req: &serde_json::Value) -> Result<()> {
     let reply =
         niri::request_at(sock, req).map_err(|e| Error::Ipc(format!("niri action: {e:#}")))?;
     niri::parse_action_reply(&reply)
+}
+
+/// Lists connected hardware outputs (including disabled ones) on the active compositor.
+pub fn outputs() -> Result<Vec<OutputInfo>> {
+    #[cfg(unix)]
+    {
+        let (kind, sock) = active()?;
+        match kind {
+            Compositor::Hyprland => {
+                let raw =
+                    hypr_q(&sock, "j/monitors all").or_else(|_| hypr_q(&sock, "j/monitors"))?;
+                parse_hypr_output_infos(&raw)
+            }
+            Compositor::Sway => parse_sway_output_infos(&sway_q(&sock, sway::GET_OUTPUTS)?),
+            Compositor::Niri => {
+                let outs = niri_q(&sock, "Outputs")?;
+                let ws = niri_q(&sock, "Workspaces").unwrap_or_default();
+                parse_niri_output_infos(&outs, &ws)
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        Err(Error::NoCompositor)
+    }
 }
 
 /// Lists enabled logical monitors on the active compositor.
@@ -937,6 +1116,97 @@ mod parsers {
         1.0
     }
 
+    #[cfg(unix)]
+    #[derive(Debug, Deserialize)]
+    struct HyprOutputInfoRaw {
+        name: String,
+        #[serde(default)]
+        make: String,
+        #[serde(default)]
+        model: String,
+        #[serde(default)]
+        serial: String,
+        #[serde(default, rename = "physicalWidth")]
+        physical_width: u32,
+        #[serde(default, rename = "physicalHeight")]
+        physical_height: u32,
+        #[serde(default)]
+        x: i32,
+        #[serde(default)]
+        y: i32,
+        #[serde(default)]
+        width: u32,
+        #[serde(default)]
+        height: u32,
+        #[serde(default = "one")]
+        scale: f64,
+        #[serde(default)]
+        transform: i64,
+        #[serde(default, rename = "refreshRate")]
+        refresh_rate: f64,
+        #[serde(default)]
+        focused: bool,
+        #[serde(default)]
+        disabled: bool,
+        #[serde(default)]
+        vrr: bool,
+        #[serde(default, rename = "availableModes")]
+        available_modes: Vec<String>,
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn parse_hypr_output_infos(json: &str) -> Result<Vec<OutputInfo>> {
+        let raw: Vec<HyprOutputInfoRaw> = serde_json::from_str(json)
+            .map_err(|e| Error::Parse(format!("Hyprland monitors: {e}")))?;
+        let mut out: Vec<OutputInfo> = raw
+            .into_iter()
+            .map(|m| {
+                let cur_mhz = (m.refresh_rate * 1000.0).round() as u32;
+                let modes: Vec<OutputMode> = m
+                    .available_modes
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, s)| {
+                        let (w, h, r) = OutputMode::parse_spec(s)?;
+                        let refresh_mhz = r.unwrap_or(0);
+                        let current =
+                            w == m.width && h == m.height && refresh_mhz.abs_diff(cur_mhz) <= 10;
+                        Some(OutputMode {
+                            width: w,
+                            height: h,
+                            refresh_mhz,
+                            preferred: idx == 0,
+                            current,
+                        })
+                    })
+                    .collect();
+                let physical_mm = (m.physical_width > 0 && m.physical_height > 0)
+                    .then_some([m.physical_width, m.physical_height]);
+                let serial = (!m.serial.trim().is_empty()).then_some(m.serial);
+                OutputInfo {
+                    name: m.name,
+                    make: m.make,
+                    model: m.model,
+                    serial,
+                    physical_mm,
+                    enabled: !m.disabled,
+                    focused: m.focused,
+                    x: m.x,
+                    y: m.y,
+                    width: m.width,
+                    height: m.height,
+                    scale: if m.scale > 0.0 { m.scale } else { 1.0 },
+                    transform: OutputTransform::parse(&m.transform.to_string()),
+                    vrr_supported: true,
+                    vrr_enabled: m.vrr,
+                    modes,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(out)
+    }
+
     pub(crate) fn parse_hypr_monitors(json: &str) -> Result<Vec<Monitor>> {
         let raw: Vec<HyprMonitorRaw> = serde_json::from_str(json)
             .map_err(|e| Error::Parse(format!("Hyprland monitors: {e}")))?;
@@ -1260,6 +1530,108 @@ mod parsers {
         rect: Option<sway::SwayRect>,
         nodes: Vec<SwayNode>,
         floating_nodes: Vec<SwayNode>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct SwayModeRaw {
+        width: u32,
+        height: u32,
+        #[serde(default)]
+        refresh: u32,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct SwayOutputInfoRaw {
+        name: String,
+        #[serde(default)]
+        make: String,
+        #[serde(default)]
+        model: String,
+        #[serde(default)]
+        serial: String,
+        #[serde(default)]
+        active: bool,
+        #[serde(default)]
+        focused: bool,
+        #[serde(default = "one")]
+        scale: f64,
+        #[serde(default)]
+        transform: Option<String>,
+        #[serde(default)]
+        adaptive_sync_status: Option<String>,
+        #[serde(default)]
+        rect: sway::SwayRect,
+        #[serde(default)]
+        modes: Vec<SwayModeRaw>,
+        #[serde(default)]
+        current_mode: Option<SwayModeRaw>,
+    }
+
+    pub(crate) fn parse_sway_output_infos(json: &str) -> Result<Vec<OutputInfo>> {
+        let outputs: Vec<SwayOutputInfoRaw> =
+            serde_json::from_str(json).map_err(|e| Error::Parse(format!("sway outputs: {e}")))?;
+        let mut out: Vec<OutputInfo> = outputs
+            .into_iter()
+            .map(|o| {
+                let cur = o.current_mode.as_ref();
+                let modes: Vec<OutputMode> = o
+                    .modes
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, m)| {
+                        let current = cur.is_some_and(|c| {
+                            c.width == m.width
+                                && c.height == m.height
+                                && c.refresh.abs_diff(m.refresh) <= 10
+                        });
+                        OutputMode {
+                            width: m.width,
+                            height: m.height,
+                            refresh_mhz: m.refresh,
+                            preferred: idx == 0,
+                            current,
+                        }
+                    })
+                    .collect();
+                let transform = o
+                    .transform
+                    .as_deref()
+                    .map_or(OutputTransform::Normal, OutputTransform::parse);
+                let vrr_status = o.adaptive_sync_status.as_deref().unwrap_or("");
+                let vrr_enabled = vrr_status.eq_ignore_ascii_case("enabled");
+                let vrr_supported =
+                    !vrr_status.is_empty() && !vrr_status.eq_ignore_ascii_case("unsupported");
+                let serial = (!o.serial.trim().is_empty()).then_some(o.serial);
+                let (width, height) = if let Some(c) = cur {
+                    (c.width, c.height)
+                } else {
+                    (
+                        o.rect.width.max(0.0).round() as u32,
+                        o.rect.height.max(0.0).round() as u32,
+                    )
+                };
+                OutputInfo {
+                    name: o.name,
+                    make: o.make,
+                    model: o.model,
+                    serial,
+                    physical_mm: None,
+                    enabled: o.active,
+                    focused: o.focused,
+                    x: o.rect.x.round() as i32,
+                    y: o.rect.y.round() as i32,
+                    width,
+                    height,
+                    scale: if o.scale > 0.0 { o.scale } else { 1.0 },
+                    transform,
+                    vrr_supported,
+                    vrr_enabled,
+                    modes,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(out)
     }
 
     pub(crate) fn parse_sway_monitors(
@@ -1754,6 +2126,114 @@ mod parsers {
                 niri_workspace_ref(ws)
             }
         }
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct NiriModeRaw {
+        width: u32,
+        height: u32,
+        refresh_rate: u32,
+        #[serde(default)]
+        is_preferred: bool,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct NiriLogicalFull {
+        #[serde(default)]
+        x: i32,
+        #[serde(default)]
+        y: i32,
+        #[serde(default = "one")]
+        scale: f64,
+        #[serde(default)]
+        transform: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct NiriOutputFull {
+        name: String,
+        #[serde(default)]
+        make: String,
+        #[serde(default)]
+        model: String,
+        #[serde(default)]
+        serial: Option<String>,
+        #[serde(default)]
+        physical_size: Option<[u32; 2]>,
+        #[serde(default)]
+        modes: Vec<NiriModeRaw>,
+        #[serde(default)]
+        current_mode: Option<usize>,
+        #[serde(default)]
+        vrr_supported: bool,
+        #[serde(default)]
+        vrr_enabled: bool,
+        #[serde(default)]
+        logical: Option<NiriLogicalFull>,
+    }
+
+    pub(crate) fn parse_niri_output_infos(
+        outputs_json: &str,
+        workspaces_json: &str,
+    ) -> Result<Vec<OutputInfo>> {
+        let outs: BTreeMap<String, NiriOutputFull> = niri_ok_field(outputs_json, "Outputs")?;
+        let ws: Vec<NiriWorkspace> =
+            niri_ok_field(workspaces_json, "Workspaces").unwrap_or_default();
+        let mut out: Vec<OutputInfo> = outs
+            .into_values()
+            .map(|o| {
+                let modes: Vec<OutputMode> = o
+                    .modes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, m)| OutputMode {
+                        width: m.width,
+                        height: m.height,
+                        refresh_mhz: m.refresh_rate,
+                        preferred: m.is_preferred,
+                        current: o.current_mode == Some(i),
+                    })
+                    .collect();
+                let cur_mode = o.current_mode.and_then(|i| o.modes.get(i));
+                let enabled = o.logical.is_some() && cur_mode.is_some();
+                let (x, y, scale, transform) = match o.logical {
+                    Some(l) => (
+                        l.x,
+                        l.y,
+                        if l.scale > 0.0 { l.scale } else { 1.0 },
+                        l.transform
+                            .as_deref()
+                            .map_or(OutputTransform::Normal, OutputTransform::parse),
+                    ),
+                    None => (0, 0, 1.0, OutputTransform::Normal),
+                };
+                let (width, height) = cur_mode.map_or((0, 0), |m| (m.width, m.height));
+                let focused = ws
+                    .iter()
+                    .any(|w| w.output.as_deref() == Some(o.name.as_str()) && w.is_focused);
+                let physical_mm = o.physical_size.filter(|&[w, h]| w > 0 && h > 0);
+                OutputInfo {
+                    name: o.name,
+                    make: o.make,
+                    model: o.model,
+                    serial: o.serial.filter(|s| !s.trim().is_empty()),
+                    physical_mm,
+                    enabled,
+                    focused,
+                    x,
+                    y,
+                    width,
+                    height,
+                    scale,
+                    transform,
+                    vrr_supported: o.vrr_supported,
+                    vrr_enabled: o.vrr_enabled,
+                    modes,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(out)
     }
 
     pub(crate) fn parse_niri_monitors(
@@ -2381,5 +2861,62 @@ mod tests {
         let asked = asked[0].as_bytes();
         assert!(asked.starts_with(b"i3-ipc") && asked.ends_with(b"exit"));
         assert_eq!(asked.len(), 18);
+    }
+
+    #[test]
+    fn parses_niri_output_infos_with_unknown_edid_and_disabled_output() {
+        let outs = r#"{"Ok":{"Outputs":{
+            "DP-2":{"name":"DP-2","make":"Samsung Electric Company","model":"LC49G95T","serial":"H4ZT301461","physical_size":[1190,340],"modes":[{"width":2560,"height":1440,"refresh_rate":59951,"is_preferred":true},{"width":2560,"height":1440,"refresh_rate":119998,"is_preferred":false}],"current_mode":0,"vrr_supported":false,"vrr_enabled":false,"logical":{"x":2560,"y":0,"width":2560,"height":1440,"scale":1.0,"transform":"Normal"}},
+            "DP-3":{"name":"DP-3","make":"Unknown","model":"Unknown","serial":null,"physical_size":[1190,340],"modes":[{"width":2560,"height":1440,"refresh_rate":59951,"is_preferred":true}],"current_mode":0,"vrr_supported":false,"vrr_enabled":false,"logical":{"x":0,"y":0,"width":2560,"height":1440,"scale":1.0,"transform":"90"}},
+            "HDMI-A-1":{"name":"HDMI-A-1","make":"LG","model":"TV","serial":"123","physical_size":[1210,680],"modes":[{"width":3840,"height":2160,"refresh_rate":60000,"is_preferred":true}],"current_mode":null,"vrr_supported":true,"vrr_enabled":false,"logical":null}
+        }}}"#;
+        let ws = r#"{"Ok":{"Workspaces":[{"id":1,"idx":1,"name":"1","output":"DP-3","is_active":true,"is_focused":true}]}}"#;
+        let infos = parse_niri_output_infos(outs, ws).unwrap();
+        assert_eq!(infos.len(), 3);
+        let dp2 = infos.iter().find(|o| o.name == "DP-2").unwrap();
+        assert!(dp2.enabled && !dp2.focused && dp2.serial.as_deref() == Some("H4ZT301461"));
+        assert_eq!(dp2.modes.len(), 2);
+        assert!(dp2.modes[0].current && dp2.modes[0].preferred);
+        assert_eq!(dp2.modes[1].format_kdl(), "2560x1440@119.998");
+        let dp3 = infos.iter().find(|o| o.name == "DP-3").unwrap();
+        assert!(dp3.focused && dp3.serial.is_none());
+        assert_eq!(dp3.transform, OutputTransform::Rotate90);
+        assert!(dp3.transform.swaps_axes());
+        let hdmi = infos.iter().find(|o| o.name == "HDMI-A-1").unwrap();
+        assert!(!hdmi.enabled && hdmi.vrr_supported);
+    }
+
+    #[test]
+    fn parses_sway_output_infos() {
+        let outs = r#"[
+            {"name":"DP-1","make":"Samsung","model":"G9","serial":"ABC","active":true,"focused":true,"scale":1.25,"transform":"normal","adaptive_sync_status":"disabled","rect":{"x":0,"y":0,"width":2048,"height":1152},"modes":[{"width":2560,"height":1440,"refresh":59951}],"current_mode":{"width":2560,"height":1440,"refresh":59951}},
+            {"name":"HDMI-A-1","make":"LG","model":"C3","serial":"","active":false,"focused":false,"rect":{"x":0,"y":0,"width":0,"height":0},"modes":[{"width":3840,"height":2160,"refresh":120000}],"current_mode":null}
+        ]"#;
+        let infos = parse_sway_output_infos(outs).unwrap();
+        assert_eq!(infos.len(), 2);
+        assert!(infos[0].enabled && infos[0].vrr_supported && !infos[0].vrr_enabled);
+        assert_eq!((infos[0].width, infos[0].height), (2560, 1440));
+        assert!(!infos[1].enabled && infos[1].serial.is_none());
+    }
+
+    #[test]
+    fn output_mode_and_transform_round_trip() {
+        assert_eq!(
+            OutputMode::parse_spec("2560x1440@59.951"),
+            Some((2560, 1440, Some(59951)))
+        );
+        assert_eq!(
+            OutputMode::parse_spec("1920x1080@60Hz"),
+            Some((1920, 1080, Some(60000)))
+        );
+        assert_eq!(
+            OutputMode::parse_spec("2560x1440"),
+            Some((2560, 1440, None))
+        );
+        assert!(OutputMode::parse_spec("bogus").is_none());
+        for t in OutputTransform::ALL {
+            assert_eq!(OutputTransform::parse(t.kdl_name()), t);
+            assert_eq!(OutputTransform::parse(t.niri_ipc_name()), t);
+        }
     }
 }
