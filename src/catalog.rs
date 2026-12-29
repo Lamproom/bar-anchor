@@ -10,6 +10,22 @@ pub enum AppRole {
     Host,
 }
 
+/// Lifecycle tier used by `lamproom-session` to order startup, assign systemd
+/// slices, and decouple user-lifetime infrastructure from graphical logout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceTier {
+    /// Outlives graphical logout (runs under `default.target`).
+    UserInfra,
+    /// Core desktop shell daemon started in Wave 2.1 under `session-lamproom.slice`.
+    ShellCore,
+    /// Shell daemon started in Wave 2.2 after core daemon sockets are ready.
+    ShellDependent,
+    /// Bar host started in Wave 2.3 after shell daemons are ready.
+    BarHost,
+    /// Spawned on demand or stateless CLI/drawer with no persistent shell unit.
+    OnDemand,
+}
+
 /// Static metadata for one Lamproom application.
 #[derive(Debug, Clone, Copy)]
 pub struct AppSpec {
@@ -22,8 +38,12 @@ pub struct AppSpec {
     pub board_binary: Option<&'static str>,
     /// Socket base name in `$XDG_RUNTIME_DIR/bar-anchor/drawers/<name>.sock`.
     pub drawer_socket: Option<&'static str>,
+    /// Daemon Unix socket path relative to `$XDG_RUNTIME_DIR`, if the daemon exposes one.
+    pub daemon_socket: Option<&'static str>,
     /// Systemd user unit name, if the app ships one.
     pub service: Option<&'static str>,
+    /// Lifecycle tier for session startup ordering and slice assignment.
+    pub service_tier: ServiceTier,
     /// Whether `lamproom setup --apply` enables the user unit automatically.
     pub auto_enable_service: bool,
     /// Primary health check command (binary + args).
@@ -55,7 +75,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "tannoy",
         board_binary: Some("tannoy-board"),
         drawer_socket: Some("tannoy"),
+        daemon_socket: Some("tannoy/tannoy.sock"),
         service: Some("tannoy.service"),
+        service_tier: ServiceTier::ShellCore,
         auto_enable_service: false,
         doctor_cmd: &["tannoy", "doctor"],
         fallback_doctor_cmd: &[],
@@ -80,7 +102,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "rh",
         board_binary: Some("rh-board"),
         drawer_socket: Some("roundhouse"),
+        daemon_socket: Some("roundhouse/rh.sock"),
         service: Some("roundhouse.service"),
+        service_tier: ServiceTier::ShellCore,
         auto_enable_service: false,
         doctor_cmd: &["rh", "doctor"],
         fallback_doctor_cmd: &[],
@@ -105,7 +129,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "yard",
         board_binary: Some("yard-board"),
         drawer_socket: Some("switchyard"),
+        daemon_socket: Some("switchyard/yard.sock"),
         service: Some("switchyard.service"),
+        service_tier: ServiceTier::UserInfra,
         auto_enable_service: true,
         doctor_cmd: &["yard", "doctor"],
         fallback_doctor_cmd: &[],
@@ -130,7 +156,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "waybill",
         board_binary: Some("waybill-board"),
         drawer_socket: Some("waybill"),
+        daemon_socket: None,
         service: Some("waybill-serve.service"),
+        service_tier: ServiceTier::UserInfra,
         auto_enable_service: false,
         doctor_cmd: &["waybill", "doctor"],
         fallback_doctor_cmd: &[],
@@ -155,7 +183,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "broker",
         board_binary: Some("broker-board"),
         drawer_socket: Some("broker-board"),
+        daemon_socket: None,
         service: None,
+        service_tier: ServiceTier::OnDemand,
         auto_enable_service: false,
         doctor_cmd: &["broker", "doctor"],
         fallback_doctor_cmd: &["broker", "ls"],
@@ -180,7 +210,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "tablet",
         board_binary: Some("tablet-board"),
         drawer_socket: Some("tablet"),
+        daemon_socket: Some("tablet/tablet.sock"),
         service: Some("tablet.service"),
+        service_tier: ServiceTier::ShellCore,
         auto_enable_service: false,
         doctor_cmd: &["tablet", "doctor"],
         fallback_doctor_cmd: &[],
@@ -207,7 +239,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "logbook",
         board_binary: Some("logbook-board"),
         drawer_socket: Some("logbook"),
+        daemon_socket: Some("logbook/logbook.sock"),
         service: Some("logbook.service"),
+        service_tier: ServiceTier::ShellCore,
         auto_enable_service: true,
         doctor_cmd: &["logbook", "doctor"],
         fallback_doctor_cmd: &[],
@@ -232,7 +266,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "tender",
         board_binary: Some("tender-board"),
         drawer_socket: Some("tender"),
+        daemon_socket: None,
         service: None,
+        service_tier: ServiceTier::OnDemand,
         auto_enable_service: false,
         doctor_cmd: &["tender", "doctor"],
         fallback_doctor_cmd: &[],
@@ -257,7 +293,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "points",
         board_binary: Some("points-board"),
         drawer_socket: Some("points"),
+        daemon_socket: Some("points/points.sock"),
         service: Some("points.service"),
+        service_tier: ServiceTier::ShellDependent,
         auto_enable_service: true,
         doctor_cmd: &["points", "doctor"],
         fallback_doctor_cmd: &["points", "status"],
@@ -282,7 +320,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "coupler",
         board_binary: Some("coupler-board"),
         drawer_socket: Some("coupler"),
+        daemon_socket: Some("coupler/coupler.sock"),
         service: Some("coupler.service"),
+        service_tier: ServiceTier::ShellCore,
         auto_enable_service: true,
         doctor_cmd: &["coupler", "doctor"],
         fallback_doctor_cmd: &["coupler", "status"],
@@ -307,7 +347,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "telegraph",
         board_binary: Some("telegraph-board"),
         drawer_socket: Some("telegraph"),
+        daemon_socket: Some("telegraph/telegraph.sock"),
         service: Some("telegraph.service"),
+        service_tier: ServiceTier::ShellCore,
         auto_enable_service: true,
         doctor_cmd: &["telegraph", "doctor"],
         fallback_doctor_cmd: &["telegraph", "status"],
@@ -334,7 +376,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "lineside",
         board_binary: Some("lineside-board"),
         drawer_socket: Some("lineside"),
+        daemon_socket: Some("lineside/lineside.sock"),
         service: Some("lineside.service"),
+        service_tier: ServiceTier::ShellCore,
         auto_enable_service: true,
         doctor_cmd: &["lineside", "doctor"],
         fallback_doctor_cmd: &["lineside", "status"],
@@ -359,7 +403,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "layover",
         board_binary: Some("layover-board"),
         drawer_socket: Some("layover"),
+        daemon_socket: Some("layover/daemon.sock"),
         service: Some("layover.service"),
+        service_tier: ServiceTier::ShellCore,
         auto_enable_service: true,
         doctor_cmd: &["layover", "doctor"],
         fallback_doctor_cmd: &[],
@@ -384,7 +430,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "daypress",
         board_binary: Some("daypress-board"),
         drawer_socket: Some("daypress"),
+        daemon_socket: Some("daypress/board.sock"),
         service: None,
+        service_tier: ServiceTier::OnDemand,
         auto_enable_service: false,
         doctor_cmd: &["daypress", "doctor"],
         fallback_doctor_cmd: &[],
@@ -409,7 +457,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "lamproom",
         board_binary: Some("lamproom-board"),
         drawer_socket: Some("lamproom"),
+        daemon_socket: None,
         service: None,
+        service_tier: ServiceTier::OnDemand,
         auto_enable_service: false,
         doctor_cmd: &["lamproom", "theme", "--json"],
         fallback_doctor_cmd: &[],
@@ -434,7 +484,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "concourse",
         board_binary: Some("concourse-board"),
         drawer_socket: Some("concourse"),
+        daemon_socket: Some("concourse/daemon.sock"),
         service: Some("concourse.service"),
+        service_tier: ServiceTier::ShellCore,
         auto_enable_service: true,
         doctor_cmd: &["concourse", "doctor"],
         fallback_doctor_cmd: &[],
@@ -459,7 +511,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "timetable",
         board_binary: Some("timetable-board"),
         drawer_socket: Some("timetable"),
+        daemon_socket: Some("timetable/timetable.sock"),
         service: None,
+        service_tier: ServiceTier::OnDemand,
         auto_enable_service: false,
         doctor_cmd: &["timetable", "doctor"],
         fallback_doctor_cmd: &[],
@@ -486,7 +540,9 @@ pub const APPS: &[AppSpec] = &[
         binary: "gantry",
         board_binary: Some("gantry-bar"),
         drawer_socket: None,
+        daemon_socket: Some("gantry/gantry.sock"),
         service: Some("gantry.service"),
+        service_tier: ServiceTier::BarHost,
         auto_enable_service: false,
         doctor_cmd: &["gantry", "doctor"],
         fallback_doctor_cmd: &[],
@@ -543,6 +599,35 @@ mod tests {
             assert!(s.package.starts_with("lamproom-"));
             assert!(!s.doctor_cmd.is_empty(), "empty doctor_cmd for {}", s.id);
             assert_eq!(s.doctor_cmd[0], s.binary);
+        }
+    }
+
+    #[test]
+    fn daemon_sockets_are_relative_and_shell_tiers_have_units() {
+        for s in APPS {
+            if let Some(sock) = s.daemon_socket {
+                assert!(
+                    !sock.starts_with('/'),
+                    "absolute daemon_socket for {}",
+                    s.id
+                );
+                assert!(
+                    !sock.split('/').any(|p| p == ".."),
+                    "parent traversal in daemon_socket for {}",
+                    s.id
+                );
+            }
+            if matches!(
+                s.service_tier,
+                ServiceTier::ShellCore | ServiceTier::ShellDependent | ServiceTier::BarHost
+            ) {
+                assert!(
+                    s.service.is_some(),
+                    "tier {:?} requires a systemd service for {}",
+                    s.service_tier,
+                    s.id
+                );
+            }
         }
     }
 }

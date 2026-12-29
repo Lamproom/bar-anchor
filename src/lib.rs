@@ -56,6 +56,7 @@ pub mod setup;
 #[cfg(all(target_os = "linux", feature = "gtk"))]
 pub mod stage;
 pub mod sway;
+pub mod systemd;
 #[cfg(test)]
 mod testing;
 #[cfg(all(target_os = "linux", feature = "gtk"))]
