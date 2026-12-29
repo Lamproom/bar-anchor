@@ -222,6 +222,47 @@ impl Press {
     pub fn shift(&self) -> bool {
         self.mods.contains(gdk::ModifierType::SHIFT_MASK)
     }
+
+    /// Whether this key is Return, keypad Enter, or ISO Enter.
+    pub fn is_enter(&self) -> bool {
+        is_enter(self.key)
+    }
+
+    /// Whether Return, keypad Enter, or ISO Enter belongs to the focused text
+    /// entry or activatable control instead of a drawer-level primary action.
+    pub fn yields_enter(&self, window: &impl IsA<gtk::Window>) -> bool {
+        self.is_enter() && (self.in_entry || activatable_focused(window))
+    }
+}
+
+/// Whether `key` is Return, keypad Enter, or ISO Enter.
+pub fn is_enter(key: gdk::Key) -> bool {
+    matches!(
+        key,
+        gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter
+    )
+}
+
+/// Whether `widget` (or an ancestor) is a GTK control that handles Enter itself.
+pub fn is_activatable(widget: &impl IsA<gtk::Widget>) -> bool {
+    let w: &gtk::Widget = widget.as_ref();
+    w.is::<gtk::Button>()
+        || w.is::<gtk::MenuButton>()
+        || w.is::<gtk::Expander>()
+        || w.is::<gtk::Switch>()
+        || w.is::<gtk::CheckButton>()
+        || w.is::<gtk::DropDown>()
+        || w.ancestor(gtk::Button::static_type()).is_some()
+        || w.ancestor(gtk::MenuButton::static_type()).is_some()
+        || w.ancestor(gtk::Expander::static_type()).is_some()
+        || w.ancestor(gtk::Switch::static_type()).is_some()
+        || w.ancestor(gtk::CheckButton::static_type()).is_some()
+        || w.ancestor(gtk::DropDown::static_type()).is_some()
+}
+
+/// Whether `window`'s focused widget handles Enter itself.
+pub fn activatable_focused(window: &impl IsA<gtk::Window>) -> bool {
+    GtkWindowExt::focus(window.as_ref()).is_some_and(|w| is_activatable(&w))
 }
 
 type OnRelease = Rc<dyn Fn(u32)>;
@@ -358,7 +399,7 @@ pub fn hints(pairs: &[(&str, &str)]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use gdk::Key as K;
     use gdk::ModifierType as M;
@@ -523,5 +564,113 @@ mod tests {
             "1-4 tabs \u{b7} Esc close"
         );
         assert_eq!(hints(&[]), "");
+    }
+
+    #[test]
+    fn enter_keys_are_recognized() {
+        assert!(is_enter(K::Return));
+        assert!(is_enter(K::KP_Enter));
+        assert!(is_enter(K::ISO_Enter));
+        assert!(!is_enter(K::space));
+        let p = Press {
+            key: K::Return,
+            code: 36,
+            mods: PLAIN,
+            fresh: true,
+            in_entry: false,
+        };
+        assert!(p.is_enter());
+        assert!(!Press { key: K::r, ..p }.is_enter());
+    }
+
+    pub(crate) fn test_keys_on_display() {
+        let win = gtk::Window::new();
+        let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let btn = gtk::Button::with_label("Go");
+        let menu_btn = gtk::MenuButton::new();
+        let expander = gtk::Expander::new(Some("More"));
+        let sw = gtk::Switch::new();
+        let chk = gtk::CheckButton::with_label("Auto");
+        let tog = gtk::ToggleButton::with_label("Pin");
+        let dd = gtk::DropDown::from_strings(&["WPA2", "WPA3"]);
+        let entry = gtk::Entry::new();
+        let lbl = gtk::Label::new(Some("Plain"));
+        lbl.set_focusable(true);
+
+        for w in [
+            btn.clone().upcast::<gtk::Widget>(),
+            menu_btn.clone().upcast(),
+            expander.clone().upcast(),
+            sw.clone().upcast(),
+            chk.clone().upcast(),
+            tog.clone().upcast(),
+            dd.clone().upcast(),
+            entry.clone().upcast(),
+            lbl.clone().upcast(),
+        ] {
+            col.append(&w);
+        }
+        win.set_child(Some(&col));
+        let enter = Press {
+            key: K::Return,
+            code: 36,
+            mods: PLAIN,
+            fresh: true,
+            in_entry: false,
+        };
+        let kp_enter = Press {
+            key: K::KP_Enter,
+            code: 104,
+            ..enter
+        };
+        let iso_enter = Press {
+            key: K::ISO_Enter,
+            code: 36,
+            ..enter
+        };
+        let other = Press {
+            key: K::r,
+            code: 27,
+            ..enter
+        };
+
+        for (name, w) in [
+            ("Button", btn.upcast::<gtk::Widget>()),
+            ("MenuButton", menu_btn.upcast()),
+            ("Expander", expander.upcast()),
+            ("Switch", sw.upcast()),
+            ("CheckButton", chk.upcast()),
+            ("ToggleButton", tog.upcast()),
+            ("DropDown", dd.upcast()),
+        ] {
+            assert!(is_activatable(&w), "{name} should be activatable");
+            GtkWindowExt::set_focus(&win, Some(&w));
+            assert!(activatable_focused(&win), "{name} focus check");
+            assert!(enter.yields_enter(&win), "{name} must yield Return");
+            assert!(kp_enter.yields_enter(&win), "{name} must yield KP_Enter");
+            assert!(iso_enter.yields_enter(&win), "{name} must yield ISO_Enter");
+            assert!(!other.yields_enter(&win), "{name} must not yield r");
+        }
+
+        // Entry relies on in_entry = true (as set by typing_in).
+        assert!(!is_activatable(&entry));
+        GtkWindowExt::set_focus(&win, Some(&entry));
+        assert!(typing_in(&win));
+        assert!(
+            Press {
+                in_entry: true,
+                ..enter
+            }
+            .yields_enter(&win)
+        );
+        assert!(!other.yields_enter(&win));
+
+        // Plain focusable label does not swallow Enter.
+        assert!(!is_activatable(&lbl));
+        GtkWindowExt::set_focus(&win, Some(&lbl));
+        assert!(!activatable_focused(&win));
+        assert!(!enter.yields_enter(&win));
+
+        win.destroy();
     }
 }

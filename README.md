@@ -128,7 +128,8 @@ alike and a fix lands once. With the `gtk` feature:
 | `stage` | Places the panel next to the bar and closes on a click around it |
 | `look` | The palette as `@ba_` CSS tokens, a base stylesheet for panels, tabs, tiles, rows, badges, hints, footers, menus and scrollbars, the font, and overrides from `~/.config/bar-anchor/style.css` (every drawer) and `~/.config/<app>/style.css` (one) |
 | `widgets` | `label`, `wrapped`, `Header`, `Tabs`, `Notice`, `Footer`, `Hold`, `Again`, `Spark`, `meter` |
-| `keys` | One keyboard: Esc steps back then closes, Tab/Shift+Tab and 1-9 switch tabs, `/` filters, letters are the app's own but never fire with Ctrl/Alt/Super held or on key repeat |
+| `kit` | Shared drawer primitives over `@ba_*` tokens: `WrapBox` / `WrapLayout`, cards, badges, `mark_row_detail`, `kv`, `list_row`, `table_grid`, `scroll_body`, `footer_hints`, confirmation-only `switch_row` / `SwitchHandle`, hybrid Pango-over-Cairo `flow_canvas` / `flow_column` / `flow_node` / `legend_bar`, and font-floor / width-fit / hex audit helpers |
+| `keys` | One keyboard: Esc steps back then closes, Tab/Shift+Tab and 1-9 switch tabs, `/` filters, letters are the app's own but never fire with Ctrl/Alt/Super held or on key repeat, and `Press::yields_enter` protects focused entries and activatable controls |
 | `boot` | Startup: `--version`, the application, joining the one-drawer group, SIGTERM, the message loop, config watches that follow stowed symlinks |
 
 Without it: `palette` (the colors, held to readable contrast by tests, for

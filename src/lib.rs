@@ -37,6 +37,8 @@ pub mod hypr;
 mod ipc;
 #[cfg(all(target_os = "linux", feature = "gtk"))]
 pub mod keys;
+#[cfg(all(target_os = "linux", feature = "gtk"))]
+pub mod kit;
 #[cfg(unix)]
 pub mod link;
 #[cfg(all(target_os = "linux", feature = "gtk"))]

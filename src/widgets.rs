@@ -66,6 +66,8 @@ pub enum Status {
     Go,
     /// Heads up, busy, waiting.
     Caution,
+    /// Active spend, captive portal, warm highlight.
+    Burn,
     /// Failed, act now.
     Stop,
     Frost,
@@ -76,9 +78,10 @@ pub enum Status {
 }
 
 impl Status {
-    pub const ALL: [Status; 6] = [
+    pub const ALL: [Status; 7] = [
         Status::Go,
         Status::Caution,
+        Status::Burn,
         Status::Stop,
         Status::Frost,
         Status::Violet,
@@ -90,10 +93,24 @@ impl Status {
         match self {
             Status::Go => "go",
             Status::Caution => "caution",
+            Status::Burn => "burn",
             Status::Stop => "stop",
             Status::Frost => "frost",
             Status::Violet => "violet",
             Status::Idle => "idle",
+        }
+    }
+
+    /// Its stroke or mark color from a resolved palette [`Ink`](crate::look::Ink).
+    pub fn mark_ink(self, ink: &crate::look::Ink) -> (f64, f64, f64) {
+        match self {
+            Status::Go => ink.go,
+            Status::Caution => ink.caution,
+            Status::Burn => ink.burn,
+            Status::Stop => ink.stop,
+            Status::Frost => ink.frost,
+            Status::Violet => ink.violet,
+            Status::Idle => ink.idle,
         }
     }
 }
@@ -425,6 +442,16 @@ impl<T: Copy + Eq + 'static> Tabs<T> {
         if let Some(e) = tabs.iter_mut().find(|e| e.id == t) {
             e.shown = shown;
             e.button.set_visible(shown);
+        }
+    }
+
+    /// Toggles tighter horizontal tab padding (`compact` class) so more
+    /// natural-width tabs fit inside narrow drawers.
+    pub fn set_compact(&self, compact: bool) {
+        if compact {
+            self.inner.row.add_css_class("compact");
+        } else {
+            self.inner.row.remove_css_class("compact");
         }
     }
 
@@ -1240,6 +1267,17 @@ mod tests {
             text.contains("1 passed"),
             "the display test did not run: {text}"
         );
+        for needle in [
+            "Gtk-WARNING",
+            "Gtk-CRITICAL",
+            "GLib-GObject-WARNING",
+            "GLib-GObject-CRITICAL",
+        ] {
+            assert!(
+                !text.contains(needle),
+                "unexpected {needle} during widget tests:\n{text}"
+            );
+        }
     }
 
     /// Everything that needs a display, in one test, run by [`widgets`].
@@ -1324,6 +1362,20 @@ mod tests {
         assert_eq!(tabs.count(), 1);
         let scrolling = Tabs::new(&[(1, "one"), (2, "two")], true);
         assert!(scrolling.widget().is::<gtk::ScrolledWindow>());
+        scrolling.set_compact(true);
+        let sc_row = scrolling
+            .widget()
+            .downcast_ref::<gtk::ScrolledWindow>()
+            .unwrap()
+            .child()
+            .unwrap()
+            .downcast::<gtk::Viewport>()
+            .unwrap()
+            .child()
+            .unwrap();
+        assert!(sc_row.has_css_class("compact"));
+        scrolling.set_compact(false);
+        assert!(!sc_row.has_css_class("compact"));
         scrolling.select(2);
 
         // The notice shows the most pressing thing, and hides with nothing.
@@ -1366,8 +1418,11 @@ mod tests {
         h.set_tone(Status::Stop, "failed");
         assert!(h.lamp.has_css_class("stop") && !h.lamp.has_css_class("idle"));
         assert!(h.chip.has_css_class("stop") && h.chip.is_visible());
+        h.set_tone(Status::Burn, "portal");
+        assert!(h.lamp.has_css_class("burn") && !h.lamp.has_css_class("stop"));
+        assert!(h.chip.has_css_class("burn") && h.chip.is_visible());
         h.set_tone(Status::Go, "");
-        assert!(!h.chip.is_visible() && !h.chip.has_css_class("stop"));
+        assert!(!h.chip.is_visible() && !h.chip.has_css_class("burn"));
         let m = meter(1.4, true);
         assert_eq!(m.value(), 1.0);
         assert!(m.has_css_class("over"));
@@ -1377,6 +1432,8 @@ mod tests {
         s.set(&[1.0, 2.0], None);
         s.set_status(Status::Caution);
         assert!(s.widget().has_css_class("caution"));
+        s.set_status(Status::Burn);
+        assert!(s.widget().has_css_class("burn") && !s.widget().has_css_class("caution"));
         let w = wrapped("x", &["a"], Some(2));
         assert_eq!(w.lines(), 2);
         let b = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -1385,5 +1442,8 @@ mod tests {
         clear(&b);
         assert!(b.first_child().is_none());
         assert!(key_badge("r").has_css_class("key"));
+
+        crate::keys::tests::test_keys_on_display();
+        crate::kit::tests::test_kit_on_display();
     }
 }

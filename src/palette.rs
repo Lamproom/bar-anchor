@@ -848,6 +848,89 @@ mod tests {
     }
 
     #[test]
+    fn kit_surfaces_and_strokes_hold_wcag_for_all_themes() {
+        for id in ThemeId::ALL {
+            let p = Palette::for_theme(id);
+            let name = id.as_str();
+            let tones = [
+                ("go", p.go),
+                ("caution", p.caution),
+                ("burn", p.burn),
+                ("stop", p.stop),
+                ("frost", p.frost),
+            ];
+            for (bg_name, bg) in [("tile", p.tile), ("well", p.well)] {
+                for (tok, c) in tones {
+                    let pill_bg = mix(bg, c, 0.06);
+                    let r = contrast(c, pill_bg);
+                    assert!(r >= 4.5, "{name}: kit badge {tok} on {bg_name}: {r:.2}");
+                }
+                let rv = contrast(p.violet, bg);
+                assert!(rv >= 4.5, "{name}: kit badge violet on {bg_name}: {rv:.2}");
+                let cb = mix(bg, p.caution, 0.72);
+                let rcb = contrast(cb, bg);
+                assert!(
+                    rcb >= 3.0,
+                    "{name}: kit badge caution border on {bg_name}: {rcb:.2}"
+                );
+                let dash = mix(bg, p.idle, 0.85);
+                let rd = contrast(dash, bg);
+                assert!(
+                    rd >= 3.0,
+                    "{name}: dashed idle stroke on {bg_name}: {rd:.2}"
+                );
+                let plain_border = mix(bg, p.fg, 0.65);
+                let rp = contrast(plain_border, bg);
+                assert!(rp >= 3.0, "{name}: plain node border on {bg_name}: {rp:.2}");
+            }
+            for (card_name, card_bg) in [
+                ("tint go", mix(p.tile, p.go, 0.06)),
+                ("tint frost", mix(p.tile, p.frost, 0.06)),
+                ("tint caution", mix(p.tile, p.caution, 0.06)),
+                ("tint burn", mix(p.tile, p.burn, 0.07)),
+                ("tint stop", mix(p.tile, p.stop, 0.07)),
+                ("selected", mix(p.tile, p.accent, 0.08)),
+            ] {
+                for (txt, c) in [("fg", p.fg), ("bright", p.bright), ("dim", p.dim)] {
+                    let r = contrast(c, card_bg);
+                    assert!(r >= 4.5, "{name}: {txt} on {card_name}: {r:.2}");
+                }
+                for (tok, c) in tones {
+                    let r = contrast(c, card_bg);
+                    assert!(
+                        r >= 4.5,
+                        "{name}: outline badge {tok} on {card_name}: {r:.2}"
+                    );
+                }
+                // Violet badges on tinted/selected cards keep a @ba_well fill.
+                let rvw = contrast(p.violet, p.well);
+                assert!(
+                    rvw >= 4.5,
+                    "{name}: violet badge well fill on {card_name}: {rvw:.2}"
+                );
+            }
+            for (row_name, row_bg) in [
+                ("row caution", mix(p.well, p.caution, 0.05)),
+                ("row burn", mix(p.well, p.burn, 0.05)),
+                ("row stop", mix(p.well, p.stop, 0.05)),
+                ("row selected", mix(p.well, p.accent, 0.06)),
+            ] {
+                for (txt, c) in [("fg", p.fg), ("bright", p.bright), ("dim", p.dim)] {
+                    let r = contrast(c, row_bg);
+                    assert!(r >= 4.5, "{name}: {txt} on {row_name}: {r:.2}");
+                }
+                for (tok, c) in tones.into_iter().chain([("violet", p.violet)]) {
+                    let r = contrast(c, row_bg);
+                    assert!(
+                        r >= 4.5,
+                        "{name}: outline badge {tok} on {row_name}: {r:.2}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn tokens_are_css() {
         let css = css_tokens();
         assert!(css.contains("@define-color ba_panel rgba(30, 32, 36, 0.96);"));

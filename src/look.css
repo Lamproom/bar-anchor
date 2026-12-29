@@ -30,9 +30,11 @@ window.drawer tooltip { background: @ba_menu; color: @ba_fg; border: 1px solid @
 .bright { color: @ba_bright; }
 .go { color: @ba_go; }
 .caution { color: @ba_caution; }
+.burn { color: @ba_burn; }
 .stop { color: @ba_stop; }
 .frost { color: @ba_frost; }
 .violet { color: @ba_violet; }
+.num { font-feature-settings: "tnum"; }
 .title { font-weight: bold; font-size: 14px; }
 .section { color: @ba_dim; font-size: 10px; letter-spacing: 1.5px; }
 
@@ -56,6 +58,7 @@ window.drawer tooltip { background: @ba_menu; color: @ba_fg; border: 1px solid @
 }
 .tabs button .count { color: @ba_dim; margin-left: 5px; font-weight: normal; }
 .tabs button .alert { color: @ba_stop; margin-left: 5px; font-weight: bold; }
+.tabs.compact button { padding: 4px 7px; }
 
 entry.search, window.drawer entry {
   background: @ba_well;
@@ -89,6 +92,7 @@ window.drawer entry:focus-within {
 .tile:hover { background: @ba_tile_hover; }
 .tile.go { border-color: alpha(@ba_go, 0.45); }
 .tile.caution { border-color: alpha(@ba_caution, 0.40); }
+.tile.burn { border-color: alpha(@ba_burn, 0.45); }
 .tile.stop { border-color: alpha(@ba_stop, 0.55); background: mix(@ba_tile, @ba_stop, 0.10); }
 .tile.frost { border-color: alpha(@ba_frost, 0.40); }
 .tile.violet { border-color: alpha(@ba_violet, 0.55); }
@@ -129,7 +133,7 @@ window.drawer entry:focus-within {
   border-radius: 8px;
 }
 
-/* ---- small marks ---- */
+/* ---- small marks (em-scaled asymmetric padding fits tall-cap fonts) ---- */
 .hint {
   background: @ba_hint;
   color: @ba_bright;
@@ -138,17 +142,18 @@ window.drawer entry:focus-within {
   border: 1px solid alpha(@ba_fg, 0.16);
   border-bottom-width: 2px;
   border-radius: 5px;
-  padding: 0 5px;
+  padding: 0.12em 0.45em 0.08em 0.45em;
 }
 .badge {
   border: 1px solid @ba_border;
   border-radius: 5px;
-  padding: 0 5px;
+  padding: 0.16em 0.48em 0.12em 0.48em;
   font-size: 10.5px;
   color: @ba_dim;
 }
 .badge.go { color: @ba_go; border-color: alpha(@ba_go, 0.5); }
 .badge.caution { color: @ba_caution; border-color: alpha(@ba_caution, 0.5); }
+.badge.burn { color: @ba_burn; border-color: alpha(@ba_burn, 0.5); }
 .badge.stop { color: @ba_stop; border-color: alpha(@ba_stop, 0.5); }
 .badge.frost { color: @ba_frost; border-color: alpha(@ba_frost, 0.5); }
 
@@ -156,6 +161,7 @@ window.drawer entry:focus-within {
 .lamp, .spark, .meter { color: @ba_idle; }
 .lamp.go, .spark.go, .meter.go { color: @ba_go; }
 .lamp.caution, .spark.caution, .meter.caution { color: @ba_caution; }
+.lamp.burn, .spark.burn, .meter.burn { color: @ba_burn; }
 .lamp.stop, .spark.stop, .meter.stop { color: @ba_stop; }
 .lamp.frost, .spark.frost, .meter.frost { color: @ba_frost; }
 .lamp.violet, .spark.violet, .meter.violet { color: @ba_violet; }
@@ -196,7 +202,7 @@ window.drawer entry:focus-within {
   border: 1px solid @ba_border;
   border-bottom-width: 2px;
   border-radius: 5px;
-  padding: 0 5px;
+  padding: 0.12em 0.45em 0.08em 0.45em;
   margin-right: 2px;
   font-size: 10.5px;
   font-weight: bold;
@@ -226,8 +232,8 @@ window.drawer entry:focus-within {
   border: 1px solid @ba_border;
   border-bottom-width: 2px;
   border-radius: 5px;
-  padding: 0 5px;
-  font-size: 10px;
+  padding: 0.12em 0.45em 0.08em 0.45em;
+  font-size: 10.5px;
   font-weight: bold;
 }
 
@@ -259,6 +265,7 @@ window.drawer scrolledwindow overshoot.top, window.drawer scrolledwindow oversho
 }
 .header .chip.go { color: @ba_go; background: alpha(@ba_go, 0.14); }
 .header .chip.caution { color: @ba_caution; background: alpha(@ba_caution, 0.14); }
+.header .chip.burn { color: @ba_burn; background: alpha(@ba_burn, 0.14); }
 .header .chip.stop { color: @ba_stop; background: alpha(@ba_stop, 0.16); }
 .header .chip.frost { color: @ba_frost; background: alpha(@ba_frost, 0.14); }
 .header .chip.violet { color: @ba_violet; background: alpha(@ba_violet, 0.15); }
@@ -276,7 +283,7 @@ window.drawer scrolledwindow overshoot.top, window.drawer scrolledwindow oversho
   border: 1px solid @ba_border;
   border-bottom-width: 2px;
   border-radius: 5px;
-  padding: 0 5px;
+  padding: 0.12em 0.45em 0.08em 0.45em;
   font-weight: bold;
 }
 label.empty { padding: 18px 4px; font-size: 12px; }
@@ -288,8 +295,363 @@ levelbar.meter block.filled { background: @ba_accent; }
 levelbar.meter block.empty { background: transparent; }
 levelbar.meter.go block.filled { background: @ba_go; }
 levelbar.meter.caution block.filled { background: @ba_caution; }
+levelbar.meter.burn block.filled { background: @ba_burn; }
 levelbar.meter.stop block.filled { background: @ba_stop; }
 levelbar.meter.frost block.filled { background: @ba_frost; }
 levelbar.meter.violet block.filled { background: @ba_violet; }
 levelbar.meter.idle block.filled { background: @ba_idle; }
 levelbar.meter.over block.filled { background: @ba_stop; }
+
+/* ---- shared drawer kit (`kit`, k-* classes) ---- */
+/* Text never uses @ba_idle; use @ba_dim. Font sizes sit on text nodes only. */
+.k-go { color: @ba_go; }
+.k-caution { color: @ba_caution; }
+.k-burn { color: @ba_burn; }
+.k-stop { color: @ba_stop; }
+.k-frost { color: @ba_frost; }
+.k-violet { color: @ba_violet; }
+.k-idle { color: @ba_dim; }
+.k-plain { color: @ba_fg; }
+
+.k-card {
+  background: @ba_tile;
+  border: 1px solid alpha(@ba_border, 0.55);
+  border-radius: 11px;
+  padding: 10px 11px;
+  color: @ba_fg;
+}
+.k-card.k-quiet { border-color: alpha(@ba_border, 0.50); }
+.k-card.k-outline.k-go { border-color: alpha(@ba_go, 0.72); }
+.k-card.k-outline.k-frost { border-color: alpha(@ba_frost, 0.72); }
+.k-card.k-outline.k-caution { border-color: alpha(@ba_caution, 0.72); }
+.k-card.k-outline.k-burn { border-color: alpha(@ba_burn, 0.72); }
+.k-card.k-outline.k-stop { border-color: alpha(@ba_stop, 0.75); }
+.k-card.k-outline.k-violet { border-color: alpha(@ba_violet, 0.72); }
+.k-card.k-outline.k-idle { border-color: alpha(@ba_border, 0.65); }
+
+/* Tinted fills stay <= 0.08 on tile (0 on violet) for >= 4.5:1 across all themes. */
+.k-card.k-tint.k-go { border-color: alpha(@ba_go, 0.72); background: mix(@ba_tile, @ba_go, 0.06); }
+.k-card.k-tint.k-frost { border-color: alpha(@ba_frost, 0.72); background: mix(@ba_tile, @ba_frost, 0.06); }
+.k-card.k-tint.k-caution { border-color: alpha(@ba_caution, 0.74); background: mix(@ba_tile, @ba_caution, 0.06); }
+.k-card.k-tint.k-burn { border-color: alpha(@ba_burn, 0.74); background: mix(@ba_tile, @ba_burn, 0.07); }
+.k-card.k-tint.k-stop { border-color: alpha(@ba_stop, 0.78); background: mix(@ba_tile, @ba_stop, 0.07); }
+.k-card.k-tint.k-violet { border-color: alpha(@ba_violet, 0.72); }
+
+.k-card.k-selected {
+  border-color: @ba_accent;
+  background: mix(@ba_tile, @ba_accent, 0.08);
+}
+
+.k-label {
+  color: @ba_dim;
+  font-size: 0.82em;
+  font-weight: bold;
+  letter-spacing: 0.9px;
+}
+.k-label.k-go { color: @ba_go; }
+.k-label.k-caution { color: @ba_caution; }
+.k-label.k-burn { color: @ba_burn; }
+.k-label.k-stop { color: @ba_stop; }
+.k-label.k-frost { color: @ba_frost; }
+.k-label.k-violet { color: @ba_violet; }
+.k-label.k-idle { color: @ba_dim; }
+
+.k-kicker {
+  color: @ba_dim;
+  font-size: 0.81em;
+  font-weight: bold;
+  letter-spacing: 0.8px;
+}
+.k-sub { font-size: 0.85em; }
+.k-detail { font-size: 0.92em; }
+
+/* Pill badges: em-scaled asymmetric padding stays centered on tall-cap fonts. */
+.k-badge {
+  border: 1px solid alpha(@ba_border, 0.78);
+  border-radius: 5px;
+  padding: 0.24em 0.55em 0.16em 0.55em;
+  font-size: 0.82em;
+  font-weight: bold;
+  color: @ba_dim;
+  background: @ba_well;
+}
+.k-badge.k-go { color: @ba_go; border-color: alpha(@ba_go, 0.72); background: alpha(@ba_go, 0.06); }
+.k-badge.k-caution { color: @ba_caution; border-color: alpha(@ba_caution, 0.72); background: alpha(@ba_caution, 0.06); }
+.k-badge.k-burn { color: @ba_burn; border-color: alpha(@ba_burn, 0.72); background: alpha(@ba_burn, 0.06); }
+.k-badge.k-stop { color: @ba_stop; border-color: alpha(@ba_stop, 0.72); background: alpha(@ba_stop, 0.06); }
+.k-badge.k-frost { color: @ba_frost; border-color: alpha(@ba_frost, 0.70); background: alpha(@ba_frost, 0.06); }
+.k-badge.k-violet { color: @ba_violet; border-color: alpha(@ba_violet, 0.70); background: transparent; }
+.k-badge.k-idle { color: @ba_dim; border-color: alpha(@ba_border, 0.75); background: @ba_well; }
+.k-badge.k-plain { color: @ba_fg; border-color: alpha(@ba_border, 0.78); background: @ba_well; }
+
+/* Outline-only badges inside tinted surfaces keep >= 4.5:1 across all themes. */
+.k-card.k-tint .k-badge,
+.k-card.k-selected .k-badge,
+.k-row.k-burn .k-badge,
+.k-row.k-stop .k-badge,
+.k-row.k-caution .k-badge,
+.k-row.k-selected .k-badge {
+  background: transparent;
+}
+/* Violet needs a @ba_well fill on tinted/selected tiles to clear 4.5:1 on Nord/Gruvbox. */
+.k-card.k-tint .k-badge.k-violet,
+.k-card.k-selected .k-badge.k-violet {
+  background: @ba_well;
+}
+
+.k-badge-row {
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: none;
+}
+
+.k-mark-row { padding: 1px 0; }
+.k-mark { font-weight: bold; min-width: 14px; }
+.k-mark-text { color: @ba_fg; font-size: 0.92em; }
+.k-mark-val { font-size: 0.88em; }
+
+.k-kv { margin-top: 2px; }
+.k-kv-k { color: @ba_dim; font-size: 0.88em; }
+.k-kv-v { color: @ba_bright; font-size: 0.88em; }
+.k-kv-v.k-go { color: @ba_go; }
+.k-kv-v.k-caution { color: @ba_caution; }
+.k-kv-v.k-burn { color: @ba_burn; }
+.k-kv-v.k-stop { color: @ba_stop; }
+.k-kv-v.k-frost { color: @ba_frost; }
+.k-kv-v.k-violet { color: @ba_violet; }
+.k-kv-v.k-idle { color: @ba_dim; }
+
+.k-row {
+  background: @ba_well;
+  border: 1px solid alpha(@ba_border, 0.72);
+  border-radius: 9px;
+  padding: 7px 9px;
+  color: @ba_fg;
+}
+.k-row.k-go { border-color: alpha(@ba_go, 0.72); }
+.k-row.k-frost { border-color: alpha(@ba_frost, 0.72); }
+.k-row.k-violet { border-color: alpha(@ba_violet, 0.72); }
+.k-row.k-caution {
+  border-color: alpha(@ba_caution, 0.72);
+  background: mix(@ba_well, @ba_caution, 0.05);
+}
+.k-row.k-burn {
+  border-color: alpha(@ba_burn, 0.72);
+  background: mix(@ba_well, @ba_burn, 0.05);
+}
+.k-row.k-stop {
+  border-color: alpha(@ba_stop, 0.72);
+  background: mix(@ba_well, @ba_stop, 0.05);
+}
+.k-row.k-selected {
+  border-color: @ba_accent;
+  background: mix(@ba_well, @ba_accent, 0.06);
+}
+.k-row-title { font-weight: bold; color: @ba_bright; font-size: 0.95em; }
+.k-row-val { font-size: 0.86em; }
+
+/* ---- shared form controls (switches, dropdowns, checkbuttons) ---- */
+window.drawer switch {
+  background: @ba_well;
+  border: 1px solid alpha(@ba_border, 0.85);
+  border-radius: 999px;
+  box-shadow: none;
+  outline: none;
+  min-width: 36px;
+  min-height: 20px;
+  padding: 0;
+}
+window.drawer switch:checked {
+  background: alpha(@ba_go, 0.30);
+  border-color: alpha(@ba_go, 0.80);
+}
+window.drawer switch:focus-visible {
+  outline: 2px solid @ba_accent;
+  outline-offset: 2px;
+}
+window.drawer switch slider {
+  background: @ba_dim;
+  border: none;
+  box-shadow: none;
+  outline: none;
+  border-radius: 999px;
+  min-width: 14px;
+  min-height: 14px;
+  margin: 2px;
+}
+window.drawer switch:checked slider {
+  background: @ba_go;
+}
+window.drawer switch > image { color: transparent; }
+window.drawer switch:disabled { opacity: 0.5; }
+
+window.drawer dropdown > button {
+  background: @ba_well;
+  border: 1px solid alpha(@ba_border, 0.85);
+  border-radius: 8px;
+  color: @ba_bright;
+  padding: 4px 9px;
+}
+window.drawer dropdown > button:focus-visible,
+window.drawer checkbutton:focus-visible {
+  outline: 2px solid @ba_accent;
+  outline-offset: 2px;
+}
+window.drawer dropdown popover contents {
+  background: @ba_menu;
+  border: 1px solid @ba_border;
+  color: @ba_fg;
+}
+window.drawer checkbutton { color: @ba_fg; font-size: 0.90em; }
+window.drawer checkbutton check {
+  background: @ba_well;
+  border: 1px solid alpha(@ba_border, 0.85);
+  border-radius: 4px;
+}
+window.drawer checkbutton check:checked {
+  background: @ba_accent;
+  border-color: @ba_accent;
+  color: @ba_ink;
+}
+
+/* ---- bordered wells and neutral strips ---- */
+.k-well-strip, .k-graph-well, .k-cmd-well, .k-map-well {
+  background: @ba_well;
+  border: 1px solid alpha(@ba_border, 0.75);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+.k-graph-well { padding: 7px 8px 5px 8px; }
+.k-cmd-well { padding: 6px 9px; color: @ba_bright; }
+.k-map-well { border-radius: 10px; padding: 8px; }
+
+.k-strip {
+  background: @ba_well;
+  border: 1px solid alpha(@ba_border, 0.72);
+  border-radius: 8px;
+  padding: 6px 9px;
+  color: @ba_fg;
+}
+
+.k-peer-chip {
+  padding: 0.16em 0.48em;
+  border-radius: 5px;
+  background: @ba_tile;
+  border: 1px solid alpha(@ba_border, 0.65);
+}
+.k-peer-text { font-size: 0.85em; }
+
+/* ---- hybrid flow diagram ---- */
+.k-map-col-hdr {
+  color: @ba_dim;
+  font-size: 0.81em;
+  font-weight: bold;
+  letter-spacing: 0.7px;
+  margin-bottom: 2px;
+}
+.k-map-node {
+  background: @ba_tile;
+  border: 1px solid alpha(@ba_border, 0.75);
+  border-radius: 8px;
+  padding: 5px 7px;
+  color: @ba_fg;
+}
+.k-map-node.k-go { border-color: alpha(@ba_go, 0.75); }
+.k-map-node.k-frost { border-color: alpha(@ba_frost, 0.75); }
+.k-map-node.k-caution { border-color: alpha(@ba_caution, 0.75); }
+.k-map-node.k-burn { border-color: alpha(@ba_burn, 0.75); }
+.k-map-node.k-stop { border-color: alpha(@ba_stop, 0.75); }
+.k-map-node.k-violet { border-color: alpha(@ba_violet, 0.75); }
+.k-map-node.k-plain { border-color: alpha(@ba_fg, 0.65); }
+.k-map-node.k-idle { border-style: dashed; border-color: alpha(@ba_border, 0.78); }
+.k-map-title { font-size: 0.85em; font-weight: bold; color: @ba_bright; }
+.k-map-title.k-go { color: @ba_go; }
+.k-map-title.k-frost { color: @ba_frost; }
+.k-map-title.k-caution { color: @ba_caution; }
+.k-map-title.k-burn { color: @ba_burn; }
+.k-map-title.k-stop { color: @ba_stop; }
+.k-map-title.k-violet { color: @ba_violet; }
+.k-map-title.k-plain { color: @ba_bright; }
+.k-map-title.k-idle { color: @ba_dim; }
+.k-map-sub { font-size: 0.81em; color: @ba_dim; }
+
+.k-legend {
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: none;
+}
+.k-legend-label { font-size: 0.81em; color: @ba_dim; }
+
+/* ---- aligned table grid (color overrides follow .k-table-cell) ---- */
+.k-table-hdr {
+  color: @ba_dim;
+  font-size: 0.81em;
+  font-weight: bold;
+  letter-spacing: 0.6px;
+  padding-bottom: 2px;
+}
+.k-table-cell { font-size: 0.85em; color: @ba_fg; }
+.k-table-cell.bright { color: @ba_bright; font-weight: bold; }
+.k-table-cell.dim { color: @ba_dim; }
+.k-table-cell.k-go { color: @ba_go; }
+.k-table-cell.k-caution { color: @ba_caution; }
+.k-table-cell.k-burn { color: @ba_burn; }
+.k-table-cell.k-stop { color: @ba_stop; }
+.k-table-cell.k-frost { color: @ba_frost; }
+.k-table-cell.k-violet { color: @ba_violet; }
+.k-table-cell.k-idle { color: @ba_dim; }
+
+.k-day-sep {
+  color: @ba_dim;
+  font-size: 0.81em;
+  font-weight: bold;
+  letter-spacing: 0.8px;
+  border-bottom: 1px solid alpha(@ba_border, 0.45);
+  padding-bottom: 2px;
+  margin-top: 4px;
+}
+
+.k-scroll-cue {
+  background: linear-gradient(to bottom, alpha(@ba_menu, 0.0), @ba_menu 84%);
+  padding: 14px 0 3px 0;
+}
+.k-scroll-pill {
+  background: @ba_tile;
+  border: 1px solid alpha(@ba_border, 0.75);
+  border-radius: 999px;
+  padding: 0.20em 0.72em 0.14em 0.72em;
+  font-size: 0.81em;
+  color: @ba_dim;
+}
+
+.k-footer-hints {
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: none;
+}
+.k-hint-text { color: @ba_dim; }
+
+.k-card .actions button:disabled,
+.k-card button.flat-chip:disabled,
+.k-row .actions button:disabled,
+.k-row button.flat-chip:disabled {
+  opacity: 0.50;
+}
+.k-card.k-tint.k-stop .actions button.primary,
+.k-card.k-tint.k-caution .actions button.primary,
+.k-card.k-tint.k-burn .actions button.primary {
+  background: @ba_caution;
+  border-color: @ba_caution;
+  color: @ba_ink;
+}
+.actions button:focus-visible, button.flat-chip:focus-visible {
+  outline: 2px solid @ba_accent;
+  outline-offset: 1px;
+}
+button.flat-chip.k-mini {
+  padding: 0.12em 0.50em;
+  font-size: 0.84em;
+}

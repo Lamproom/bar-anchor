@@ -371,6 +371,7 @@ impl Config {
                  .header .sub {{ font-size: {}px; }}\n\
                  .header .chip {{ font-size: {}px; padding: {}px {}px; }}\n\
                  .tabs button {{ font-size: {}px; padding: {}px {}px; }}\n\
+                 .tabs.compact button {{ padding: {}px {}px; }}\n\
                  entry.search, window.drawer entry {{ font-size: {}px; min-height: {}px; padding: 0 {}px; }}\n\
                  .tile {{ padding: {}px {}px; border-radius: {}px; }}\n\
                  .tile .name {{ font-size: {}px; }}\n\
@@ -402,6 +403,8 @@ impl Config {
                 s(12.2),
                 si(4.0),
                 si(10.0),
+                si(4.0),
+                si(7.0),
                 s(13.0),
                 si(30.0),
                 si(10.0),
@@ -423,7 +426,7 @@ impl Config {
                 si(8.0),
                 si(10.0),
                 s(10.5),
-                s(10.0),
+                s(10.5),
                 s(12.0),
             ));
         }
