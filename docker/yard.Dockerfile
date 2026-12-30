@@ -103,6 +103,26 @@ RUN set -eux; \
     chmod 755 /usr/local/bin/yard-entry
 ENTRYPOINT ["/usr/local/bin/yard-entry"]
 
+# Taskwarrior, which waybill's tests drive against throwaway lists. Ubuntu
+# 24.04 packages 2.6, which keeps its list in another format, so 3.6.0 is
+# built once into the image from its pinned source.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends cmake uuid-dev; \
+    rm -rf /var/lib/apt/lists/*; \
+    src=/tmp/taskwarrior; \
+    mkdir "$src"; \
+    curl -sSfL -o "$src/task.tar.gz" https://github.com/GothenburgBitFactory/taskwarrior/releases/download/v3.6.0/task-3.6.0.tar.gz; \
+    echo "2873ca80feb03ac202816d69a57f06403bf1c2d7ca082ac9f3aa06ad9f1d7a8a  $src/task.tar.gz" | sha256sum -c -; \
+    tar -xzf "$src/task.tar.gz" -C "$src" --strip-components=1; \
+    export CARGO_HOME="$src/cargo"; \
+    cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release; \
+    cmake --build "$src/build" --target task_executable -j "$(nproc)"; \
+    cmake --install "$src/build"; \
+    rm -rf "$src"; \
+    task --version; \
+    test -f /usr/local/share/doc/task/rc/default.theme
+
 # Marks the glibc floor: release builds made in this image need no Docker of
 # their own.
 ENV LAMPROOM_BUILDER=ubuntu-24.04
