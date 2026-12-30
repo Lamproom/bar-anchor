@@ -847,6 +847,64 @@ pub fn screencasting() -> Result<ScreencastStatus> {
     }
 }
 
+/// The screen casts niri runs, told as they start and stop instead of asked
+/// for: [`screencasting`] says whether this compositor can
+/// ([`ScreencastStatus::Active`] or [`ScreencastStatus::Inactive`]).
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct CastEvents {
+    reader: std::io::BufReader<std::os::unix::net::UnixStream>,
+    on: std::collections::BTreeSet<u64>,
+    line: Vec<u8>,
+}
+
+#[cfg(unix)]
+impl CastEvents {
+    /// Connects to the running niri. Its first event says what runs now.
+    pub fn open() -> Result<CastEvents> {
+        match active()? {
+            (Compositor::Niri, sock) => CastEvents::open_at(&sock),
+            (compositor, _) => Err(Error::Unsupported {
+                compositor,
+                capability: "cast events",
+                detail: "only niri sends them",
+            }),
+        }
+    }
+
+    fn open_at(sock: &Path) -> Result<CastEvents> {
+        let stream = niri::event_stream_at(sock)
+            .map_err(|e| Error::Ipc(format!("niri event stream: {e:#}")))?;
+        Ok(CastEvents {
+            reader: std::io::BufReader::new(stream),
+            on: Default::default(),
+            line: vec![],
+        })
+    }
+
+    /// Waits for the next event about casts and says whether any copies the
+    /// screen now. An error means the stream is over; it says nothing about
+    /// the casts.
+    pub fn next_active(&mut self) -> Result<bool> {
+        use std::io::{BufRead, Read};
+        loop {
+            self.line.clear();
+            let n = self
+                .reader
+                .by_ref()
+                .take(crate::ipc::MAX_REPLY)
+                .read_until(b'\n', &mut self.line)
+                .map_err(|e| Error::Ipc(format!("niri event stream: {e}")))?;
+            if n == 0 {
+                return Err(Error::Ipc("niri closed its event stream".into()));
+            }
+            if apply_niri_cast_event(&String::from_utf8_lossy(&self.line), &mut self.on)? {
+                return Ok(!self.on.is_empty());
+            }
+        }
+    }
+}
+
 /// Reports whether the compositor session is locked.
 pub fn session_locked() -> Result<bool> {
     #[cfg(unix)]
@@ -2004,9 +2062,57 @@ mod parsers {
     #[derive(Debug, Deserialize)]
     struct NiriCast {
         #[serde(default)]
+        stream_id: u64,
+        #[serde(default)]
         is_active: bool,
         #[serde(default)]
         target: serde_json::Value,
+    }
+
+    impl NiriCast {
+        /// It copies something now. A dynamic cast with no target yet
+        /// (`{"Nothing":{}}`) shows nobody anything.
+        fn shares(&self) -> bool {
+            let nothing =
+                self.target.as_str() == Some("Nothing") || self.target.get("Nothing").is_some();
+            self.is_active && !nothing
+        }
+    }
+
+    /// Applies one line of niri's event stream to the casts that copy
+    /// something, by stream. False when the line is not about casts.
+    pub(crate) fn apply_niri_cast_event(line: &str, on: &mut BTreeSet<u64>) -> Result<bool> {
+        #[derive(Deserialize)]
+        enum Event {
+            CastsChanged { casts: Vec<NiriCast> },
+            CastStartedOrChanged { cast: NiriCast },
+            CastStopped { stream_id: u64 },
+        }
+        // Most events are about windows and long: do not parse those.
+        if !line.trim_start().starts_with("{\"Cast") {
+            return Ok(false);
+        }
+        let event =
+            serde_json::from_str(line).map_err(|e| Error::Parse(format!("niri event: {e}")))?;
+        match event {
+            Event::CastsChanged { casts } => {
+                *on = casts
+                    .iter()
+                    .filter(|c| c.shares())
+                    .map(|c| c.stream_id)
+                    .collect();
+            }
+            Event::CastStartedOrChanged { cast } if cast.shares() => {
+                on.insert(cast.stream_id);
+            }
+            Event::CastStartedOrChanged { cast } => {
+                on.remove(&cast.stream_id);
+            }
+            Event::CastStopped { stream_id } => {
+                on.remove(&stream_id);
+            }
+        }
+        Ok(true)
     }
 
     fn niri_ok_field<T: for<'de> Deserialize<'de>>(json: &str, key: &str) -> Result<T> {
@@ -2487,10 +2593,7 @@ mod parsers {
             });
         }
         let casts: Vec<NiriCast> = niri_ok_field(casts_json, "Casts")?;
-        let active = casts
-            .into_iter()
-            .filter(|c| c.is_active && c.target.as_str() != Some("Nothing"))
-            .count();
+        let active = casts.into_iter().filter(NiriCast::shares).count();
         if active > 0 {
             Ok(ScreencastStatus::Active { count: active })
         } else {
@@ -2661,6 +2764,39 @@ mod tests {
                 reason: "this niri version does not support Casts IPC".into(),
             }
         );
+    }
+
+    /// Lines as niri 26.04 writes them.
+    #[test]
+    fn follows_niris_cast_events() {
+        let mut on = BTreeSet::new();
+        let mut feed = |line: &str| {
+            let about = apply_niri_cast_event(line, &mut on).unwrap();
+            (about, on.len())
+        };
+        let cast = |id: u64, target: &str, active: bool| {
+            format!(
+                r#"{{"CastStartedOrChanged":{{"cast":{{"stream_id":{id},"session_id":{id},"kind":"WlrScreencopy","target":{target},"is_dynamic_target":false,"is_active":{active},"pid":7,"pw_node_id":null}}}}}}"#
+            )
+        };
+        let output = r#"{"Output":{"name":"DP-1"}}"#;
+        assert_eq!(feed(r#"{"Ok":"Handled"}"#), (false, 0));
+        assert_eq!(feed(r#"{"CastsChanged":{"casts":[]}}"#), (true, 0));
+        assert_eq!(feed(&cast(1, output, true)), (true, 1));
+        assert_eq!(feed(&cast(2, r#"{"Nothing":{}}"#, true)), (true, 1));
+        assert_eq!(feed(&cast(2, output, true)), (true, 2));
+        assert_eq!(feed(&cast(1, output, false)), (true, 1));
+        assert_eq!(
+            feed(r#"{"WindowOpenedOrChanged":{"window":{"title":"{\"Cast"}}}"#),
+            (false, 1)
+        );
+        assert_eq!(feed(r#"{"CastStopped":{"stream_id":2}}"#), (true, 0));
+    }
+
+    #[test]
+    fn a_niri_cast_of_nothing_is_no_share() {
+        let casts = r#"{"Ok":{"Casts":[{"stream_id":1,"session_id":1,"kind":"PipeWire","target":{"Nothing":{}},"is_dynamic_target":true,"is_active":true,"pid":null,"pw_node_id":9}]}}"#;
+        assert_eq!(parse_niri_casts(casts).unwrap(), ScreencastStatus::Inactive);
     }
 
     #[test]

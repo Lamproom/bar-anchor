@@ -15,7 +15,7 @@
         "stream_id": 2,
         "session_id": 2,
         "kind": "PipeWire",
-        "target": "Nothing",
+        "target": { "Nothing": {} },
         "is_dynamic_target": true,
         "is_active": true,
         "pid": null,

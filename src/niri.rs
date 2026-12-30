@@ -65,6 +65,14 @@ fn read_reply(s: crate::ipc::Timed) -> Result<String> {
     Ok(line)
 }
 
+/// Subscribes to niri's events. The reply to the request is the first line.
+#[cfg(unix)]
+pub(crate) fn event_stream_at(path: &std::path::Path) -> Result<std::os::unix::net::UnixStream> {
+    let mut s = crate::ipc::Timed::connect(path, crate::ipc::TIMEOUT)?;
+    s.write_all(b"\"EventStream\"\n")?;
+    Ok(s.into_stream()?)
+}
+
 /// Ends the niri session without its confirmation dialog. niri may be gone
 /// before it replies.
 #[cfg(unix)]
