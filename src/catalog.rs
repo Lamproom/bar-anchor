@@ -105,7 +105,7 @@ pub const APPS: &[AppSpec] = &[
         daemon_socket: Some("roundhouse/rh.sock"),
         service: Some("roundhouse.service"),
         service_tier: ServiceTier::ShellCore,
-        auto_enable_service: false,
+        auto_enable_service: true,
         doctor_cmd: &["rh", "doctor"],
         fallback_doctor_cmd: &[],
         setup_hint: None,
