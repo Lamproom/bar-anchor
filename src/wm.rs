@@ -875,6 +875,11 @@ impl CastEvents {
     fn open_at(sock: &Path) -> Result<CastEvents> {
         let stream = niri::event_stream_at(sock)
             .map_err(|e| Error::Ipc(format!("niri event stream: {e:#}")))?;
+        // niri says what runs at once. One that accepts and then says nothing
+        // is stuck, and only a quiet spell after that is normal.
+        stream
+            .set_read_timeout(Some(crate::ipc::TIMEOUT))
+            .map_err(|e| Error::Ipc(format!("niri event stream: {e}")))?;
         Ok(CastEvents {
             reader: std::io::BufReader::new(stream),
             on: Default::default(),
@@ -899,6 +904,10 @@ impl CastEvents {
                 return Err(Error::Ipc("niri closed its event stream".into()));
             }
             if apply_niri_cast_event(&String::from_utf8_lossy(&self.line), &mut self.on)? {
+                self.reader
+                    .get_ref()
+                    .set_read_timeout(None)
+                    .map_err(|e| Error::Ipc(format!("niri event stream: {e}")))?;
                 return Ok(!self.on.is_empty());
             }
         }
@@ -2791,6 +2800,18 @@ mod tests {
             (false, 1)
         );
         assert_eq!(feed(r#"{"CastStopped":{"stream_id":2}}"#), (true, 0));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_niri_that_accepts_and_says_nothing_is_given_up() {
+        let dir = std::env::temp_dir().join(format!("ba-cast-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("niri.sock");
+        let _ = std::fs::remove_file(&sock);
+        let _held = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        assert!(CastEvents::open_at(&sock).unwrap().next_active().is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
