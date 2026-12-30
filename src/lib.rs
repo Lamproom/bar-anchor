@@ -31,6 +31,8 @@ pub mod control;
 pub mod drawer;
 #[cfg(unix)]
 pub mod drawers;
+#[cfg(unix)]
+mod gantry;
 pub mod handoff;
 pub mod hypr;
 #[cfg(unix)]
@@ -243,11 +245,14 @@ fn order(ours: Option<&str>, found: [(&'static str, Found); 3]) -> Vec<Candidate
 ///
 /// `bar_namespace` is the bar's layer-shell namespace (`waybar` unless the
 /// bar's config sets another), not the drawer's: Hyprland's layers are
-/// searched for it to learn which edge the bar is on.
+/// searched for it to learn which edge the bar is on. On niri and sway, a
+/// `hint` without a size or position gives way to a running Gantry's config.
 pub fn anchor(bar_namespace: &str, hint: BarHint, center: bool) -> Option<Anchor> {
     if !center && let Some(a) = handoff::read_click(false) {
         return Some(a);
     }
+    #[cfg(unix)]
+    let hint = gantry::fill(hint);
     let all = candidates();
     let here = all.len() > 1
         && all.iter().any(|c| c.elsewhere)
