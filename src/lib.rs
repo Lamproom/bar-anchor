@@ -56,6 +56,7 @@ pub mod palette;
 mod place;
 #[cfg(unix)]
 pub mod press;
+pub mod roadbed;
 pub mod screencast;
 #[cfg(target_os = "linux")]
 pub mod setup;
@@ -165,6 +166,7 @@ pub(crate) fn expects_hyprland() -> bool {
 }
 
 const HYPRLAND: &str = "Hyprland";
+const ROADBED: &str = "roadbed";
 const NIRI: &str = "niri";
 const SWAY: &str = "sway";
 
@@ -196,11 +198,17 @@ impl Candidate {
 fn candidates() -> Vec<Candidate> {
     let ours = std::env::var("WAYLAND_DISPLAY").ok();
     let hypr = hypr::env_socket().map(|s| (hypr::display(&s), s));
+    let roadbed = roadbed::socket().map(|s| (roadbed::display(&s), s));
     let niri = niri::socket().map(|s| (niri::display(&s), s));
     let sway = sway::socket().map(|s| (None, s));
     let mut all = order(
         ours.as_deref(),
-        [(HYPRLAND, hypr), (NIRI, niri), (SWAY, sway)],
+        [
+            (HYPRLAND, hypr),
+            (ROADBED, roadbed),
+            (NIRI, niri),
+            (SWAY, sway),
+        ],
     );
     if let Some(live) = hypr::discovered_live_socket()
         && !all.iter().any(|c| c.socket == live)
@@ -222,7 +230,7 @@ fn candidates() -> Vec<Candidate> {
 
 type Found = Option<(Option<String>, PathBuf)>;
 
-fn order(ours: Option<&str>, found: [(&'static str, Found); 3]) -> Vec<Candidate> {
+fn order(ours: Option<&str>, found: [(&'static str, Found); 4]) -> Vec<Candidate> {
     // It may be a path.
     let ours = ours
         .map(|d| d.rsplit('/').next().unwrap_or(d))
@@ -263,7 +271,7 @@ pub fn anchor(bar_namespace: &str, hint: BarHint, center: bool) -> Option<Anchor
         .filter(|c| !(here && c.elsewhere))
         .find_map(|c| match c.name {
             HYPRLAND => hypr::anchor_at(&c.socket, bar_namespace, center),
-            NIRI => niri::anchor(hint, center),
+            ROADBED | NIRI => niri::anchor(hint, center),
             _ => sway::anchor(hint, center),
         })
 }
@@ -404,10 +412,18 @@ mod tests {
     fn a_nested_compositor_comes_first() {
         let at = |display: Option<&str>| Some((display.map(str::to_owned), PathBuf::from("s")));
         let names = |ours, hypr, niri, sway| {
-            order(ours, [(HYPRLAND, hypr), (NIRI, niri), (SWAY, sway)])
-                .iter()
-                .map(|c| c.name)
-                .collect::<Vec<_>>()
+            order(
+                ours,
+                [
+                    (HYPRLAND, hypr),
+                    (ROADBED, None),
+                    (NIRI, niri),
+                    (SWAY, sway),
+                ],
+            )
+            .iter()
+            .map(|c| c.name)
+            .collect::<Vec<_>>()
         };
         let hypr = || at(Some("wayland-1"));
         let here = Some("wayland-1");
@@ -427,5 +443,18 @@ mod tests {
         assert_eq!(names(Some(""), hypr(), None, at(None)), [HYPRLAND, SWAY]);
         assert_eq!(names(inner, hypr(), None, None), [HYPRLAND]);
         assert!(names(here, None, None, None).is_empty());
+        let both = order(
+            Some("wayland-1"),
+            [
+                (HYPRLAND, None),
+                (ROADBED, at(Some("wayland-1"))),
+                (NIRI, at(Some("wayland-1"))),
+                (SWAY, None),
+            ],
+        );
+        assert_eq!(
+            both.iter().map(|c| c.name).collect::<Vec<_>>(),
+            [ROADBED, NIRI]
+        );
     }
 }

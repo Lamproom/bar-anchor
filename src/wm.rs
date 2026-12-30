@@ -19,6 +19,7 @@ pub enum Compositor {
     Hyprland,
     Sway,
     Niri,
+    Roadbed,
 }
 
 impl Compositor {
@@ -27,6 +28,7 @@ impl Compositor {
             Compositor::Hyprland => crate::HYPRLAND,
             Compositor::Sway => crate::SWAY,
             Compositor::Niri => crate::NIRI,
+            Compositor::Roadbed => crate::ROADBED,
         }
     }
 
@@ -392,6 +394,7 @@ pub fn compositor_kind() -> Option<Compositor> {
         crate::HYPRLAND => Some(Compositor::Hyprland),
         crate::SWAY => Some(Compositor::Sway),
         crate::NIRI => Some(Compositor::Niri),
+        crate::ROADBED => Some(Compositor::Roadbed),
         _ => None,
     }
 }
@@ -403,6 +406,7 @@ fn active() -> Result<(Compositor, PathBuf)> {
         crate::HYPRLAND => Compositor::Hyprland,
         crate::SWAY => Compositor::Sway,
         crate::NIRI => Compositor::Niri,
+        crate::ROADBED => Compositor::Roadbed,
         _ => return Err(Error::NoCompositor),
     };
     Ok((kind, c.socket))
@@ -449,7 +453,7 @@ pub fn outputs() -> Result<Vec<OutputInfo>> {
                 parse_hypr_output_infos(&raw)
             }
             Compositor::Sway => parse_sway_output_infos(&sway_q(&sock, sway::GET_OUTPUTS)?),
-            Compositor::Niri => {
+            Compositor::Niri | Compositor::Roadbed => {
                 let outs = niri_q(&sock, "Outputs")?;
                 let ws = niri_q(&sock, "Workspaces").unwrap_or_default();
                 parse_niri_output_infos(&outs, &ws)
@@ -474,7 +478,7 @@ pub fn monitors() -> Result<Vec<Monitor>> {
                 let ws = sway_q(&sock, sway::GET_WORKSPACES).unwrap_or_default();
                 parse_sway_monitors(&outs, &ws)
             }
-            Compositor::Niri => {
+            Compositor::Niri | Compositor::Roadbed => {
                 let outs = niri_q(&sock, "Outputs")?;
                 let ws = niri_q(&sock, "Workspaces").unwrap_or_default();
                 parse_niri_monitors(&outs, &ws)
@@ -503,7 +507,7 @@ pub fn workspaces() -> Result<Vec<Workspace>> {
                 let tree = sway_q(&sock, sway::GET_TREE).unwrap_or_default();
                 parse_sway_workspaces(&ws, &tree)
             }
-            Compositor::Niri => {
+            Compositor::Niri | Compositor::Roadbed => {
                 let ws = niri_q(&sock, "Workspaces")?;
                 let wins = niri_q(&sock, "Windows").unwrap_or_default();
                 parse_niri_workspaces(&ws, &wins)
@@ -526,7 +530,9 @@ pub fn active_workspace() -> Result<Option<Workspace>> {
                 parse_hypr_active_workspace(&hypr_q(&sock, "j/activeworkspace")?)
             }
             Compositor::Sway => parse_sway_active_workspace(&sway_q(&sock, sway::GET_WORKSPACES)?),
-            Compositor::Niri => parse_niri_active_workspace(&niri_q(&sock, "Workspaces")?),
+            Compositor::Niri | Compositor::Roadbed => {
+                parse_niri_active_workspace(&niri_q(&sock, "Workspaces")?)
+            }
         }
     }
     #[cfg(not(unix))]
@@ -543,7 +549,7 @@ pub fn windows() -> Result<Vec<Window>> {
         match kind {
             Compositor::Hyprland => parse_hypr_windows(&hypr_q(&sock, "j/clients")?),
             Compositor::Sway => parse_sway_windows(&sway_q(&sock, sway::GET_TREE)?),
-            Compositor::Niri => {
+            Compositor::Niri | Compositor::Roadbed => {
                 let wins = niri_q(&sock, "Windows")?;
                 let ws = niri_q(&sock, "Workspaces").unwrap_or_default();
                 let needs_outputs = niri_windows_have_pos(&wins);
@@ -552,7 +558,25 @@ pub fn windows() -> Result<Vec<Window>> {
                 } else {
                     String::new()
                 };
-                parse_niri_windows(&wins, &ws, &outs)
+                let mut list = parse_niri_windows(&wins, &ws, &outs)?;
+                if kind == Compositor::Roadbed
+                    && let Ok(rects) = crate::roadbed::window_rects_at(&sock)
+                {
+                    let by_id: BTreeMap<String, _> = rects
+                        .into_iter()
+                        .map(|r| (r.window_id.to_string(), r))
+                        .collect();
+                    for w in &mut list {
+                        if let Some(r) = by_id.get(&w.id) {
+                            w.x = r.x;
+                            w.y = r.y;
+                            w.width = r.width;
+                            w.height = r.height;
+                            w.has_geometry = true;
+                        }
+                    }
+                }
+                Ok(list)
             }
         }
     }
@@ -570,7 +594,7 @@ pub fn active_window() -> Result<Option<Window>> {
         match kind {
             Compositor::Hyprland => parse_hypr_active_window(&hypr_q(&sock, "j/activewindow")?),
             Compositor::Sway => parse_sway_active_window(&sway_q(&sock, sway::GET_TREE)?),
-            Compositor::Niri => {
+            Compositor::Niri | Compositor::Roadbed => {
                 let fw = niri_q(&sock, "FocusedWindow")?;
                 let ws = if niri_focused_has_workspace(&fw) {
                     niri_q(&sock, "Workspaces").unwrap_or_default()
@@ -606,7 +630,7 @@ pub fn focus(target: &WindowTarget) -> Result<()> {
                 let cid = parse_numeric_id(&id, "sway container id")?;
                 sway_cmd(&sock, &format!("[con_id={cid}] focus"))
             }
-            Compositor::Niri => {
+            Compositor::Niri | Compositor::Roadbed => {
                 let wid = parse_numeric_id(&id, "niri window id")?;
                 niri_act(
                     &sock,
@@ -641,7 +665,7 @@ pub fn close(target: &WindowTarget) -> Result<()> {
                 let cid = parse_numeric_id(&id, "sway container id")?;
                 sway_cmd(&sock, &format!("[con_id={cid}] kill"))
             }
-            Compositor::Niri => {
+            Compositor::Niri | Compositor::Roadbed => {
                 let wid = parse_numeric_id(&id, "niri window id")?;
                 niri_act(
                     &sock,
@@ -693,7 +717,7 @@ pub fn move_window(target: &WindowTarget, workspace: &WorkspaceRef, follow: bool
                 };
                 sway_cmd(&sock, &cmd)
             }
-            Compositor::Niri => {
+            Compositor::Niri | Compositor::Roadbed => {
                 let wid = parse_numeric_id(&id, "niri window id")?;
                 let reference = niri_resolve_workspace_ref(&sock, workspace)?;
                 niri_act(
@@ -737,7 +761,7 @@ pub fn switch_workspace(workspace: &WorkspaceRef) -> Result<()> {
                 let ws_arg = sway_workspace_arg(workspace);
                 sway_cmd(&sock, &format!("workspace {ws_arg}"))
             }
-            Compositor::Niri => {
+            Compositor::Niri | Compositor::Roadbed => {
                 let reference = niri_resolve_workspace_ref(&sock, workspace)?;
                 niri_act(
                     &sock,
@@ -773,7 +797,7 @@ fn exit_session_at(kind: Compositor, sock: &Path) -> Result<()> {
     match kind {
         Compositor::Hyprland => hypr::exit_at(sock),
         Compositor::Sway => sway::exit_at(sock),
-        Compositor::Niri => niri::exit_at(sock),
+        Compositor::Niri | Compositor::Roadbed => niri::exit_at(sock),
     }
 }
 
@@ -796,7 +820,7 @@ pub fn binds() -> Result<Vec<Bind>> {
                 capability: "keybind listing",
                 detail: "sway IPC does not expose structured keybinds",
             }),
-            Compositor::Niri => {
+            Compositor::Niri | Compositor::Roadbed => {
                 let path = crate::niri_binds::config_file()
                     .ok_or_else(|| Error::NotFound("niri config.kdl".into()))?;
                 crate::niri_binds::read(&path)
@@ -817,7 +841,7 @@ pub fn dispatch_bind(expr: &str) -> Result<()> {
         let (kind, sock) = active()?;
         match kind {
             Compositor::Hyprland => hypr::dispatch_at(&sock, expr),
-            Compositor::Sway | Compositor::Niri => Err(Error::Unsupported {
+            Compositor::Sway | Compositor::Niri | Compositor::Roadbed => Err(Error::Unsupported {
                 compositor: kind,
                 capability: "Hyprland Lua dispatch",
                 detail: "only Hyprland accepts Lua dispatcher expressions",
@@ -844,7 +868,7 @@ pub fn screencasting() -> Result<ScreencastStatus> {
                 compositor: Compositor::Sway,
                 reason: "sway IPC does not report screen shares".into(),
             }),
-            Compositor::Niri => parse_niri_casts(&niri_q(&sock, "Casts")?),
+            Compositor::Niri | Compositor::Roadbed => parse_niri_casts(&niri_q(&sock, "Casts")?),
         }
     }
     #[cfg(not(unix))]
@@ -869,7 +893,7 @@ impl CastEvents {
     /// Connects to the running niri. Its first event says what runs now.
     pub fn open() -> Result<CastEvents> {
         match active()? {
-            (Compositor::Niri, sock) => CastEvents::open_at(&sock),
+            (Compositor::Niri | Compositor::Roadbed, sock) => CastEvents::open_at(&sock),
             (compositor, _) => Err(Error::Unsupported {
                 compositor,
                 capability: "cast events",
@@ -932,8 +956,8 @@ pub fn session_locked() -> Result<bool> {
                 capability: "session lock query",
                 detail: "sway IPC does not expose session lock state",
             }),
-            Compositor::Niri => Err(Error::Unsupported {
-                compositor: Compositor::Niri,
+            Compositor::Niri | Compositor::Roadbed => Err(Error::Unsupported {
+                compositor: kind,
                 capability: "session lock query",
                 detail: "niri IPC does not expose session lock state",
             }),
@@ -962,8 +986,8 @@ pub fn honors_activation() -> Result<bool> {
                 capability: "activation focus policy query",
                 detail: "sway IPC does not expose focus_on_activate policy",
             }),
-            Compositor::Niri => Err(Error::Unsupported {
-                compositor: Compositor::Niri,
+            Compositor::Niri | Compositor::Roadbed => Err(Error::Unsupported {
+                compositor: kind,
                 capability: "activation focus policy query",
                 detail: "niri IPC does not expose focus_on_activate policy",
             }),
@@ -1002,7 +1026,7 @@ fn windows_at(sock: &Path, kind: Compositor) -> Result<Vec<Window>> {
     match kind {
         Compositor::Hyprland => parse_hypr_windows(&hypr_q(sock, "j/clients")?),
         Compositor::Sway => parse_sway_windows(&sway_q(sock, sway::GET_TREE)?),
-        Compositor::Niri => {
+        Compositor::Niri | Compositor::Roadbed => {
             let wins = niri_q(sock, "Windows")?;
             let ws = niri_q(sock, "Workspaces").unwrap_or_default();
             let outs = if niri_windows_have_pos(&wins) {

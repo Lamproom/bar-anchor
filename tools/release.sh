@@ -63,6 +63,10 @@ done
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
+if [[ -f "$REPO_ROOT/docker/yard.Dockerfile" ]]; then
+  DOCKERFILE="$REPO_ROOT/docker/yard.Dockerfile"
+fi
+
 if [[ ! -f release.toml ]]; then
   echo "error: no release.toml in $REPO_ROOT" >&2
   exit 1
