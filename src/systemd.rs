@@ -1,4 +1,5 @@
-//! Minimal, zero-dependency `sd_notify` helper for Linux systemd user units.
+//! Minimal, zero-dependency `sd_notify` helper for Linux systemd user units,
+//! and who starts a daemon that has one ([`owns`], [`start`]).
 //!
 //! Writes datagrams directly to the path or abstract socket named by
 //! `NOTIFY_SOCKET`. On non-Linux platforms (or when `NOTIFY_SOCKET` is unset
@@ -48,6 +49,45 @@ pub fn notify_stopping() -> std::io::Result<bool> {
 pub fn notify_status(msg: &str) -> std::io::Result<bool> {
     let clean = sanitize_status(msg);
     notify(&format!("STATUS={clean}"))
+}
+
+/// Whether starting the daemon of `unit` is systemd's job: the user unit is
+/// enabled, or runs. A client that finds the daemon gone then calls
+/// [`start`]; a daemon it started itself would live in the client's control
+/// group and die with it (a bar's, when a lamp's module does this after an
+/// upgrade), and leave the unit to find its lock taken.
+///
+/// False where there is no systemd. Not for a dev build: its daemon is
+/// never the installed one.
+pub fn owns(unit: &str) -> bool {
+    quietly(&["is-enabled", unit]) || quietly(&["is-active", unit])
+}
+
+/// `systemctl --user start <unit>`, without its output. A unit that waits
+/// for its `RestartSec` starts at once. True when systemd says it started;
+/// that the daemon answers is the caller's to wait for.
+pub fn start(unit: &str) -> bool {
+    quietly(&["start", unit])
+}
+
+fn quietly(args: &[&str]) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::{Command, Stdio};
+        Command::new("systemctl")
+            .args(["--user", "--quiet"])
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = args;
+        false
+    }
 }
 
 fn sanitize_status(msg: &str) -> String {
