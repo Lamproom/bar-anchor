@@ -809,7 +809,7 @@ enum FootText {
 
 struct FooterInner {
     root: gtk::Box,
-    hints: gtk::Box,
+    hints: crate::kit::WrapBox,
     text: gtk::Label,
     shown: RefCell<FootText>,
     toasting: Cell<bool>,
@@ -833,7 +833,7 @@ impl Footer {
     pub fn new() -> Footer {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("footer");
-        let hints = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let hints = crate::kit::WrapBox::new(12, 4);
         let text = wrapped("", &[], None);
         text.set_visible(false);
         root.append(&hints);
@@ -855,9 +855,9 @@ impl Footer {
         &self.inner.root
     }
 
-    /// Lists keys and what they do, as `key what · key what`, each key in a
-    /// `key` label. Too long a line ends in an ellipsis rather than widening
-    /// the panel.
+    /// Lists keys and what they do, each key in a `key` label beside its
+    /// word. Pairs that don't fit wrap onto another line, so no hint is cut
+    /// off and none widens the panel.
     pub fn set_hints(&self, hints: &[(&str, &str)]) {
         let new = FootText::Hints(
             hints
@@ -869,20 +869,18 @@ impl Footer {
             return;
         }
         let row = &self.inner.hints;
-        clear(row);
-        for (i, (k, what)) in hints.iter().enumerate() {
-            if i > 0 {
-                let sep = label(" \u{b7} ", &["sep"]);
-                sep.set_valign(gtk::Align::Center);
-                row.append(&sep);
-            }
+        row.clear();
+        for (k, what) in hints {
+            let pair = gtk::Box::new(gtk::Orientation::Horizontal, 4);
             let key = label(k, &["key"]);
             key.set_valign(gtk::Align::Center);
-            row.append(&key);
-            let w = label(&format!(" {what}"), &[]);
-            w.set_valign(gtk::Align::Center);
-            w.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            row.append(&w);
+            pair.append(&key);
+            if !what.is_empty() {
+                let w = label(what, &[]);
+                w.set_valign(gtk::Align::Center);
+                pair.append(&w);
+            }
+            row.append(&pair);
         }
         row.update_property(&[gtk::accessible::Property::Label(&crate::keys::hints(hints))]);
         *self.inner.shown.borrow_mut() = new;
@@ -1527,7 +1525,8 @@ mod tests {
         let hints = f.widget().first_child().unwrap();
         let text = hints.next_sibling().unwrap();
         assert!(hints.is_visible() && !text.is_visible());
-        assert!(hints.first_child().unwrap().has_css_class("key"));
+        let pair = hints.first_child().unwrap();
+        assert!(pair.first_child().unwrap().has_css_class("key"));
         f.toast("Saved", Tone::Error, TOAST);
         assert!(!hints.is_visible() && text.has_css_class("error"));
         f.set_text("a sentence");

@@ -280,7 +280,6 @@ window.drawer scrolledwindow overshoot.top, window.drawer scrolledwindow oversho
 .notice.error { color: @ba_stop; }
 
 /* ---- small widgets ---- */
-.footer .sep { color: alpha(@ba_dim, 0.55); margin: 0 4px; }
 .badge.key {
   color: @ba_bright;
   background: @ba_tile;
