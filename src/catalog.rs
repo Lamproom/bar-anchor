@@ -522,7 +522,7 @@ pub const APPS: &[AppSpec] = &[
         fallback_icon: "\u{25a3}",
         on_click: "freight toggle",
         on_click_right: Some("freight open"),
-        on_click_middle: Some("freight undo"),
+        on_click_middle: None,
         on_scroll_up: None,
         on_scroll_down: None,
         max_length: 20,
