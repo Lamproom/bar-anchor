@@ -362,7 +362,21 @@ fn finds_its_way_by_the_environment() {
     .unwrap();
     bar_anchor::switch_workspace(&bar_anchor::WorkspaceRef::Id(1)).unwrap();
     assert!(bar_anchor::switch_workspace(&bar_anchor::WorkspaceRef::Id(99)).is_err());
-    assert!(bar_anchor::binds().unwrap_err().is_unsupported());
+    // niri reports no binds over its socket: they come from its config.
+    let niri_config = dir.join("niri.kdl");
+    std::fs::write(
+        &niri_config,
+        "binds {\n    Mod+Space { spawn \"concourse\" \"toggle\"; }\n}\n",
+    )
+    .unwrap();
+    set("NIRI_CONFIG", &niri_config);
+    let binds = bar_anchor::binds().unwrap();
+    assert_eq!(binds.len(), 1);
+    assert_eq!(
+        binds[0].argv.as_deref().unwrap(),
+        ["concourse".to_string(), "toggle".to_string()]
+    );
+    unset("NIRI_CONFIG");
     assert!(bar_anchor::session_locked().unwrap_err().is_unsupported());
     assert!(
         bar_anchor::honors_activation()

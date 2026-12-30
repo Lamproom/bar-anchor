@@ -48,6 +48,8 @@ pub mod look;
 #[cfg(all(target_os = "linux", feature = "gtk"))]
 pub mod motion;
 pub mod niri;
+#[cfg(unix)]
+mod niri_binds;
 #[cfg(all(target_os = "linux", feature = "gtk"))]
 pub mod outside;
 pub mod palette;

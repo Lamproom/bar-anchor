@@ -338,7 +338,7 @@ impl WorkspaceRef {
     }
 }
 
-/// Keybind metadata returned by [`binds`] (currently Hyprland only).
+/// Keybind metadata returned by [`binds`] (Hyprland and niri).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Bind {
     pub modmask: u32,
@@ -354,6 +354,10 @@ pub struct Bind {
     pub dispatcher: String,
     pub arg: String,
     pub lua_dispatch: Option<String>,
+    /// A command that does what the bind does, when the compositor's config
+    /// says it (niri).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argv: Option<Vec<String>>,
 }
 
 /// Point-in-time screen-share status reported by [`screencasting`].
@@ -773,7 +777,8 @@ fn exit_session_at(kind: Compositor, sock: &Path) -> Result<()> {
     }
 }
 
-/// Lists compositor keybinds enriched with Lua dispatcher expressions when available.
+/// Lists compositor keybinds: Hyprland's with their Lua dispatcher expressions
+/// when available, niri's from its `config.kdl` with the command each stands for.
 pub fn binds() -> Result<Vec<Bind>> {
     #[cfg(unix)]
     {
@@ -791,11 +796,12 @@ pub fn binds() -> Result<Vec<Bind>> {
                 capability: "keybind listing",
                 detail: "sway IPC does not expose structured keybinds",
             }),
-            Compositor::Niri => Err(Error::Unsupported {
-                compositor: Compositor::Niri,
-                capability: "keybind listing",
-                detail: "niri IPC does not expose keybinds",
-            }),
+            Compositor::Niri => {
+                let path = crate::niri_binds::config_file()
+                    .ok_or_else(|| Error::NotFound("niri config.kdl".into()))?;
+                crate::niri_binds::read(&path)
+                    .map_err(|e| Error::Parse(format!("{}: {e}", path.display())))
+            }
         }
     }
     #[cfg(not(unix))]
@@ -1531,6 +1537,7 @@ mod parsers {
                     dispatcher: b.dispatcher,
                     arg: b.arg,
                     lua_dispatch,
+                    argv: None,
                 }
             })
             .collect())
