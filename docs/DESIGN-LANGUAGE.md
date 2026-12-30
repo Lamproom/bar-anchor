@@ -8,12 +8,12 @@ This document is the UI specification for the Lamproom suite: the 18 bar lamps, 
 
 Every app pins `bar-anchor` by git tag, yet UI rules evolved independently across 19 repositories. Compare any app against this spec when reviewing a UI PR, upgrading a `bar-anchor` tag, or auditing drift:
 
-1. Check the app's pinned `bar-anchor` tag against the latest release (`v0.15.0` as of 2026-12-30).
+1. Check the app's pinned `bar-anchor` tag against the latest release (`v0.15.7` as of 2026-12-30).
 2. Run the static checks: zero hardcoded hex colors (`bar_anchor::kit::has_hex_color`), only defined `@ba_*` tokens, zero `@ba_ink` used as a background fill, and `em` font sizing with no rules below `0.81em` (`10.4px` at `1.0x`).
 3. Run the runtime checks on a display: `kit::assert_width_fit` at default and large scale, `kit::assert_font_floor` at `DEFAULT_FONT_FLOOR_PX * scale.factor()`, and visual inspection in both `Nord` (dark) and `Paper` (light).
 4. Walk the 15-point checklist in section 9 and record deviations in section 8.
 
-Sections 2 through 7 lock the v2.0 Direction A contracts implemented in `bar-anchor v0.15.0`. Section 8 records the 2026-12-30 drift audit across all 19 apps. Section 10 records the locked v2.0 decision and phased rollout status.
+Sections 2 through 7 lock the v2.0 Direction A contracts introduced in `bar-anchor v0.15.0` (current release `v0.15.7`). Section 8 records the post-rollout status across all 19 apps as of 2026-12-30. Section 10 records the locked v2.0 decision and completed Phase 0-3 rollout.
 
 ## 2. Design philosophy and non-negotiable principles
 
@@ -128,7 +128,7 @@ Wide drawers (`<= 700px`) such as `Switchyard` (640px) still trigger `config::ef
   - `comfort`: `15px` (`1.15x`)
   - `large`: `16px` (`1.25x`)
   - `custom`: `0.8x` to `1.6x`
-- **App stylesheets use `em` exclusively** and omit manual `.scale-comfort` / `.scale-large` overrides. (Until `bar-anchor v0.15` finishes migrating older apps, keep any legacy `px` rules strictly synchronized with `config::override_css()`.)
+- **App stylesheets use `em` exclusively** and omit manual `.scale-comfort` / `.scale-large` overrides. (Standalone non-`.drawer` windows such as `window.osd-window` in `points` and `window.popups` in `telegraph` carry their own root `13px` baseline so child `em` rules scale identically.)
 - **Singular monospace voice:** All drawers use one monospace family (`PragmataPro Liga` in local user config, `monospace` fallback in public repos and CI). The sole intentional exception is `Daypress`'s `.species-latin` botanical plate italic serif.
 - **Ligatures on by default:** `PragmataPro Liga` ligatures stay enabled everywhere by default. For copyable or security-sensitive command strings where distinguishing `--` from a joined dash matters, `.k-literal` (`font-feature-settings: "liga" 0, "calt" 0`) is available strictly opt-in.
 - **5-step `em` hierarchy** (declared on text nodes only, never containers):
@@ -189,50 +189,46 @@ Wide drawers (`<= 700px`) such as `Switchyard` (640px) still trigger `config::ef
 
 ## 8. Cross-lamp pattern comparison and drift matrix (2026-12-30)
 
-### 19-app audit matrix
+### 19-app rollout matrix (2026-12-30)
 
-| App | Code | `bar-anchor` | Tier & base width | CSS lines | `kit` | Font units | Notable drift flags |
-| :--- | :--- | :--- | :--- | ---: | :--- | :--- | :--- |
-| `tannoy` | `LR-11` | `v0.10.0` | T2 drawer `400` | 124 | partial (no `kit::` calls in board) | `px` + `.scale-*` (16 rules) | `8px` dot, `10px` kicker, no `Tabs` (single view) |
-| `roundhouse` | `LR-01` | `v0.9.0` | T2 drawer `460` | 247 | `footer_hints` only | `pt` (no `.scale-*`) | Title Case `Roundhouse`, uses `pt` instead of `em`, custom `.card`/`.fold` |
-| `switchyard` | `LR-02` | `v0.9.0` | T3 wide `640` (`680` plain) | 323 (+9 waybar) | `footer_hints` only | `px` + `.scale-*` (60 rules) | No `Header::new`, `9px`/`10px` text, 6 hex colors in `contrib/waybar/style.css` |
-| `waybill` | `LR-03` | `v0.9.0` | T2/T3/T5 `460` / `1000-1080` | 719 | none | `px` + `.scale-*` (90 rules) | Custom underline tabs, heavy bespoke CSS, no `kit` |
-| `credential-broker` (`Signal Box`) | `LR-04` | Go (IPC parity) | T2 drawer `460` / T4 dialog | 971L HTML | N/A (WebKitGTK) | JS-scaled `px` | Missing `--burn` CSS default in `:root`, separate CSS mirror |
-| `tablet` | `LR-05` | `v0.12.0` | T2 drawer `400` | 38 | **full `bar_anchor::kit`** | **`em` (0 `.scale-*`)** | Reference implementation; minor legacy `.card`/`.t-label` aliases left |
-| `logbook` | `LR-06` | `v0.9.0` | T2 drawer `440` | 125 | none | `px` + `.scale-*` (12 rules) | **Bug: undefined `@ba_ok` token** (`style.css:65`), `10px` labels |
-| `tender` | `LR-09` | `v0.8.0` | T2 drawer `388` | 155 | none | `px` + `.scale-*` (16 rules) | Oldest tag (`v0.8.0`), `10px` abbr/lane labels |
-| `points` | `LR-16` | `v0.10.1` | T2 drawer `440` / T4 OSD | 145 | none | `px` + `.scale-*` (8 rules) | Custom `.card`, `.flat-chip` overrides `look.css` radius to `999px` |
-| `coupler` | `LR-15` | `v0.9.0` | T2 drawer `400` | 419 | partial (`WrapBox`) | **`em` (0 `.scale-*`)** | Mirrors `.k-*` CSS locally instead of upgrading to `v0.12+` |
-| `telegraph` | `LR-14` | `v0.10.0` | T2 drawer `440` / T4 popup | 97 | none | `px` + `.scale-*` (10 rules) | Has `liga 0, calt 0` (good pattern to graduate), `10px` popup app tag |
-| `lineside` | `LR-17` | `v0.10.1` | T2 `460` / T4 pin / T5 annotate | 126 | none | `px` + `.scale-*` (14 rules) | `10px` redact chip, uses `alpha(black, ...)` / `white` on pins |
-| `layover` | `LR-07` | `v0.10.0` | T2 drawer `420` | 277 | partial | `px` + `.scale-*` (60 rules) | **Hex `#000`/`#f0a040`**, **`@ba_ink` switch knob**, `9px`/`10px` text |
-| `daypress` | `LR-08` | `v0.8.0` | T2 drawer `404` | 231 | partial | `px` + `.scale-*` (24 rules) | Oldest tag (`v0.8.0`), `10px` tags/counts, local `.card` |
-| `depot` | `LR-20` | `v0.13.0` | T2/T3 `500` / `740` + T4 polkit | 792 (+44 polkit) | **forked `src/kit.rs` (633L)** | mixed `px` + `em` (12 `.scale-*`) | **633L duplicate `kit.rs`**, **`@ba_ink` switch knob**, `9px-10.3px` text, `Notice` unused |
-| `concourse` | `LR-18` | `v0.10.1` | T3 wide `1120` / `1180` | 724 | `footer_hints` only | unscaled `px` | No `Header::new`, no `.scale-*`, `9px`/`10px` rail alerts |
-| `freight` | `LR-22` | `v0.13.0` | T2 drawer / T5 window & chooser | 338 | none | unscaled `px` | **`@ba_ink` chrome bg (`:24,:98,:213`)**, bespoke `.fr-*` CSS, zero scale support |
-| `timetable` | `LR-10` | `v0.10.1` | T2/T3 `420` / wide | 277 | none | `px` + `.scale-*` (40 rules) | `9px`/`9.5px`/`10px` strip ticks & calendar cells, custom `.card` |
-| `gantry` | `LR-19` | `v0.13.0` | T1 bar host (`38px`) | Rust-gen CSS | N/A (bar host) | config-driven | Uses `bar_anchor::palette` directly; owns hover-peek popovers |
+| App | Code | Version | `bar-anchor` | Tier & base width | CSS lines | `kit` | Font units | Notes / remaining items |
+| :--- | :--- | :--- | :--- | :--- | ---: | :--- | :--- | :--- |
+| `tannoy` | `LR-11` | `0.9.2` | `v0.15.7` | T2 drawer `400` | 105 | partial | **`em` (0 `.scale-*`)** | Pure `em >= 0.82em`, non-compounding `.players button` |
+| `roundhouse` | `LR-01` | `0.13.0` | `v0.15.6` | T2 drawer `460` | 207 | `footer_hints` | **`em` (0 `.scale-*`)** | Pure `em >= 0.82em`; `Header::new("Roundhouse")` initial literal replaced at runtime via `set_brand` |
+| `switchyard` | `LR-02` | `0.17.1` | `v0.15.7` | T3 wide `640` (`680` plain) | 259 | `footer_hints` | **`em` (0 `.scale-*`)** | `@ba_rail` idle mainline + shelf; standalone `contrib/waybar/style.css` keeps Waybar hexes |
+| `waybill` | `LR-03` | `0.7.1` | `v0.15.7` | T2/T3/T5 `460` / `1000-1080` | 628 | partial | **`em` (0 `.scale-*`)** | `@ba_rail` board header, footer, and kanban lanes; `alpha(@ba_ink, 0.18)` keycap on accent button is intentional |
+| `credential-broker` (`Signal Box`) | `LR-04` | Go | IPC parity | T2 drawer `460` / T4 dialog | 971L HTML | N/A (WebKitGTK) | JS-scaled `px` | Maintenance mode; `ui.html` does not reference `--burn` |
+| `tablet` | `LR-05` | `0.7.0` | `v0.15.7` | T2 drawer `400` | 47 | **full `bar_anchor::kit`** | **`em` (0 `.scale-*`)** | Reference implementation |
+| `logbook` | `LR-06` | `0.9.0` | `v0.15.6` | T2 drawer `440` | 97 | partial | **`em` (0 `.scale-*`)** | `@ba_ok` bug fixed; pure `em >= 0.82em` |
+| `tender` | `LR-09` | `0.7.1` | `v0.15.7` | T2 drawer `388` | 143 | partial | **`em` (0 `.scale-*`)** | Pure `em >= 0.82em`, dropped `.scale-*` |
+| `points` | `LR-16` | `0.5.1` | `v0.15.7` | T2 drawer `440` / T4 OSD | 122 | partial | **`em` (0 `.scale-*`)** | Pure `em >= 0.85em`; `window.osd-window` root `13px`, `.pop` uses `@ba_menu` |
+| `coupler` | `LR-15` | `0.7.0` | `v0.15.0` | T2 drawer `400` | 332 | `WrapBox` / `kit` | **`em` (0 `.scale-*`)** | Pure `em >= 0.81em` |
+| `telegraph` | `LR-14` | `0.8.1` | `v0.15.7` | T2 drawer `440` / T4 popup | 84 | partial | **`em` (0 `.scale-*`)** | Dynamic root `font-size` on `window.popups`, keeps `liga 0, calt 0` on `.summary, .body` |
+| `lineside` | `LR-17` | `0.10.1` | `v0.15.7` | T2 `460` / T4 pin / T5 annotate | 109 | partial | **`em` (0 `.scale-*`)** | `@ba_rail` on Annotate bar/footer; pure `em >= 0.82em` |
+| `layover` | `LR-07` | `0.9.2` | `v0.15.7` | T2 drawer `420` | 203 | partial | **`em` (0 `.scale-*`)** | Hex and `@ba_ink` switch overrides removed; pure `em >= 0.82em` |
+| `daypress` | `LR-08` | `0.9.0` | `v0.15.5` | T2 drawer `404` | 167 | partial | **`em` (0 `.scale-*`)** | Pure `em >= 0.81em`; keeps serif italic on `.species-latin` |
+| `depot` | `LR-20` | `0.8.5` | `v0.15.7` | T2/T3 `500` / `740` + T4 polkit | 543 (+44 polkit) | **thin adapter over `bar_anchor::kit`** | **`em` (0 `.scale-*`)** | 633L forked `kit.rs` and duplicated `.k-*` CSS retired; `set_lens(false)` |
+| `concourse` | `LR-18` | `0.10.1` | `v0.15.7` | T3 wide `1120` / `1180` | 727 | `footer_hints` | **`em` (0 `.scale-*`)** | `@ba_rail` mode rail, preview inspector, and footer; `scaled_css()` removed |
+| `freight` | `LR-22` | `0.2.0` | `v0.15.0` | T2 drawer / T5 window & chooser | 358 | partial | **`em` (0 `.scale-*`)** | `@ba_rail` topbar, sidebar, and statusbar |
+| `timetable` | `LR-10` | `0.8.1` | `v0.15.7` | T2/T3 `420` / wide | 234 | partial | **`em` (0 `.scale-*`)** | Pure `em >= 0.82em`, dropped `.scale-*` |
+| `gantry` | `LR-19` | `0.13.3` | `v0.15.7` | T1 bar host (`38px`) | Rust-gen CSS | N/A (bar host) | config-driven | Uses `bar_anchor::palette` directly |
 
-### 12 concrete drift clusters
+Standalone Waybar example configs under `packaging/examples/` and `contrib/waybar/` are outside GTK drawer styling and intentionally keep Waybar hex values.
 
-1. **Undefined token in `logbook`:** `logbook/crates/logbook-board/src/style.css:65` references `@ba_ok`, which does not exist in `palette.rs` (the token is `@ba_go`). Tracked in `logbook v0.9.0`.
-2. **`@ba_ink` used as dark background chrome:** `freight/crates/freight-board/src/style.css:24,98,213` paints `.fr-topbar`, `.fr-sidebar`, and `.fr-statusbar` with `@ba_ink`. `depot/crates/depot-board/src/style.css:44` and `layover/crates/layover-board/src/style.css:23` paint checked switch knobs with `@ba_ink`. Fixed in Phase 0 (`freight v0.1.1`, `layover v0.8.4`, `depot v0.8.2`).
-3. **Brand `BURN` mismatch:** `bar-anchor/src/palette.rs` sets `BURN` to `#e29980`; `lamproom-brand/tokens/palette.json` previously set it to `#d08770`, and `scripts/check.py` omitted `BURN`. Fixed in Phase 0 (`lamproom-brand` syncs `burn: #e29980`, `markBurn: #d08770`, and `rail: #181a1e`).
-4. **Signal Box maintenance mode:** `credential-broker` (`LR-04`) is in maintenance mode; its `ui.html` does not reference `--burn`, so the absent `:root` default causes no visible bug.
-4. **`depot` duplicates `bar_anchor::kit`:** `depot/crates/depot-board/src/kit.rs` is a 633-line fork of `Tablet`'s kit alongside duplicated `.k-*` CSS in `style.css` (792L), even though `depot` already pins `bar-anchor v0.13.0`.
-5. **`freight` reinvents the entire CSS layer:** Built directly on `bar-anchor v0.13.0`, `freight/crates/freight-board/src/style.css` defines 338 lines of bespoke `.fr-*` classes with zero `kit` calls, zero `em` sizing, and zero scale rules.
-6. **`bar-anchor` tag fragmentation:** Apps span six tags from `v0.8.0` (`tender`, `daypress`) through `v0.9.0` (`roundhouse`, `switchyard`, `waybill`, `logbook`, `coupler`), `v0.10.x` (`tannoy`, `telegraph`, `layover`, `points`, `lineside`, `concourse`, `timetable`), `v0.12.0` (`tablet`), and `v0.13.0` (`depot`, `freight`, `gantry`). Only `tablet` uses `bar_anchor::kit` in full.
-7. **Five incompatible font-scaling strategies:**
-   - Pure `em` scaling automatically with `window.drawer`: `tablet`, `coupler`.
-   - Hand-maintained `px` + `.scale-comfort`/`.scale-large` CSS overrides (~350 duplicate lines across 11 apps): `tannoy`, `switchyard`, `waybill`, `logbook`, `tender`, `points`, `telegraph`, `lineside`, `layover`, `daypress`, `timetable`.
-   - `pt` units relying on desktop text scaling: `roundhouse`.
-   - Mixed `em` + `px` + `.scale-*`: `depot`.
-   - Unscaled fixed `px`: `concourse`, `freight`. (And JS-generated `px` in `Signal Box`.)
-8. **Sub-floor font sizes (`< 10.4px` at `1.0x`):** Present in `tannoy` (`8px`, `10px`), `switchyard` (`9px`, `10px`), `layover` (`9px`, `10px`), `concourse` (`9px`, `10px`), `timetable` (`9px`, `9.5px`, `10px`), `depot` (`9px`-`10.3px`), `logbook` (`10px`), `tender` (`10px`), `telegraph` (`10px`), `lineside` (`10px`), `daypress` (`10px`), `freight` (`10px`).
-9. **Hardcoded hex colors:** `layover/crates/layover-board/src/style.css:121,276` (`#000`, `#f0a040`) and `switchyard/contrib/waybar/style.css:3-9` (6 Nord hexes).
-10. **Shell chrome inconsistency:** `Roundhouse` uses Title Case (`Header::new("Roundhouse")`) while every other `Header::new` caller uses ALL-CAPS; `switchyard`, `concourse`, `freight`, and `waybill` (wide mode) omit or bypass `Header::new`; tabs split between rounded pill buttons (`look.css`) and underline rails (`waybill`, `concourse`); footers split between single-line `Footer::set_hints` (clips past 4 hints on narrow drawers) and wrapping `kit::footer_hints`.
-11. **Control fragmentation:** Three distinct `gtk::Switch` skins (`look.css` green `36x20`, `depot`/`layover` accent `30x16` with `@ba_ink` knob), five segmented control styles, three destructive button styles (filled `@ba_stop`, outlined `@ba_stop`, alpha tint), and parallel `.tile`/`.row`/`.badge` vs `.k-card`/`.k-row`/`.k-badge` class families.
-12. **Ligature policy:** Ligatures stay ON everywhere by default (`PragmataPro Liga`). `telegraph`'s existing `liga 0, calt 0` override on `.summary, .body` is optional; `.k-literal` is the shared opt-in helper for copyable command strings.
+### Resolved drift clusters (2026-12-30)
+
+1. **Undefined token in `logbook`:** Fixed in `logbook v0.9.0` (`@ba_ok` -> `@ba_go`).
+2. **`@ba_ink` used as dark background chrome:** Removed in `freight v0.1.1`/`v0.2.0`, `layover v0.8.4`/`v0.9.0`, and `depot v0.8.4`. `waybill`'s `alpha(@ba_ink, 0.18)` inside `button.act.active .key` sits on top of `@ba_accent` and is intentional.
+3. **Brand `BURN` mismatch:** Fixed in `lamproom-brand` (`burn: #e29980`, `markBurn: #d08770`, `rail: #181a1e`, parity checked in `scripts/check.py`).
+4. **Signal Box maintenance mode:** `credential-broker` (`LR-04`) is in maintenance mode; its `ui.html` does not reference `--burn`.
+5. **`depot` duplicated `bar_anchor::kit`:** Retired in `depot v0.8.5` (633L fork replaced with a thin adapter over `bar_anchor::kit` and duplicated `.k-*` CSS removed).
+6. **`freight` bespoke chrome & unscaled `px`:** Fixed in `freight v0.1.1`/`v0.2.0` (`@ba_rail` chrome and pure `em`).
+7. **`bar-anchor` tag fragmentation:** All 17 GTK apps now pin `v0.15.0`-`v0.15.7` (11 updated directly to `v0.15.7` in Phase 2/3).
+8. **Incompatible font-scaling strategies:** All 17 GTK apps now use pure `em` sizing with zero `.scale-comfort` / `.scale-large` CSS blocks (`concourse`'s generated `scaled_css()` removed; `telegraph`'s `window.popups` uses dynamic root `font-size`).
+9. **Sub-floor font sizes (`< 10.4px` / `< 0.81em`):** Zero sub-floor rules remain across all 17 GTK board stylesheets.
+10. **Hardcoded hex colors in GTK board CSS:** Zero hex literals remain across all 17 GTK board stylesheets (`layover` `#000`/`#f0a040` removed).
+11. **Wide chrome & overlay alignment:** `freight`, `lineside` Annotate, `switchyard`, `waybill`, and `concourse` now use `@ba_rail`; `points` OSD and `telegraph` popups align on `@ba_menu`.
+12. **Ligature policy:** Ligatures stay ON everywhere by default (`PragmataPro Liga`). `telegraph` keeps `liga 0, calt 0` on `.summary, .body`; `.k-literal` is the shared opt-in helper.
 
 ## 9. Drift audit checklist
 
@@ -266,8 +262,8 @@ Selected direction: **Direction A (refined signal kit, singular monospace with l
 
 Typography choice: single monospace face (`PragmataPro Liga` locally, `monospace` fallback in CI/public repos) with ligatures ON globally and the 5-step `em` scale (`.k-micro` / `.k-meta` / `.k-body` / `.k-title` / `.k-hero`). `Daypress` keeps italic serif on `.species-latin` botanical plates as a deliberate exception.
 
-### Rollout status
-- **Phase 0 (bug fixes):** `lamproom-brand` (`RAIL` + `BURN` parity), `freight v0.1.1` (`@ba_rail` + `em`), `layover v0.8.4` (hex removal + shared switch CSS), `depot v0.8.2` (`set_lens(false)` + shared switch CSS). `logbook` `@ba_ok` fix handled in `logbook v0.9.0`.
-- **Phase 1 (`bar-anchor v0.15.0`):** `@ba_rail`, `Ink::rail`, `Header.lens`, `widgets::Guard`, Direction A underline tabs and hairline/left-rail card styling, 5-step `em` utilities, `.k-literal`, `.k-rail`, `.k-overlay-card`, and graduated `kit::{chord_chip, confirm_button, segmented, filter_chips, fold, slider}`.
-- **Phase 2 (queued):** Migrate remaining `v0.8`-`v0.10` apps and `logbook` onto `v0.15.0`, replace per-app `.scale-*` CSS with pure `em`, and retire `depot`'s forked `kit.rs`.
-- **Phase 3 (queued):** Move `Switchyard`, `Waybill`, and `Concourse` wide chrome onto `@ba_rail` and shared scale rules.
+### Rollout status (complete as of 2026-12-30)
+- **Phase 0 (complete):** `lamproom-brand` (`RAIL` + `BURN` parity), `freight v0.1.1`/`v0.2.0` (`@ba_rail` + `em`), `layover v0.9.0` (hex removal + shared switch CSS), `depot v0.8.4` (`set_lens(false)` + shared switch CSS), `logbook v0.9.0` (`@ba_ok` fix).
+- **Phase 1 (complete, `bar-anchor v0.15.0`, current `v0.15.7`):** `@ba_rail`, `Ink::rail`, `Header.lens`, `widgets::Guard`, Direction A underline tabs and hairline/left-rail card styling, 5-step `em` utilities, `.k-literal`, `.k-rail`, `.k-overlay-card`, and graduated `kit::{chord_chip, confirm_button, segmented, filter_chips, fold, slider}`.
+- **Phase 2 (complete):** `points v0.5.1`, `telegraph v0.8.1`, `tender v0.7.1`, `tannoy v0.9.2`, `lineside v0.10.1`, `timetable v0.8.1`, `layover v0.9.2`, and `depot v0.8.5` migrated to `bar-anchor v0.15.7`, pure `em >= 0.82em`, zero `.scale-*` CSS, `@ba_rail` on `lineside` Annotate, and `depot`'s forked `kit.rs` retired onto `bar_anchor::kit`. (`roundhouse v0.13.0`, `logbook v0.9.0`, `daypress v0.9.0`, `coupler v0.7.0`, and `tablet v0.7.0` already migrated.)
+- **Phase 3 (complete):** `switchyard v0.17.1`, `waybill v0.7.1`, and `concourse v0.10.1` migrated to `bar-anchor v0.15.7`, `@ba_rail` wide chrome, pure `em >= 0.82em`, and zero `.scale-*` / generated scale rules.
