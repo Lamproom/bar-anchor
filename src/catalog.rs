@@ -382,7 +382,7 @@ pub const APPS: &[AppSpec] = &[
         auto_enable_service: true,
         doctor_cmd: &["lineside", "doctor"],
         fallback_doctor_cmd: &["lineside", "status"],
-        setup_hint: Some("systemctl --user restart xdg-desktop-portal-hyprland"),
+        setup_hint: Some("systemctl --user restart xdg-desktop-portal"),
         group: "desk",
         fallback_icon: "▣",
         on_click: "lineside toggle",
