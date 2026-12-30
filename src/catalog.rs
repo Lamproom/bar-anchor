@@ -539,9 +539,9 @@ pub const APPS: &[AppSpec] = &[
         board_binary: Some("timetable-board"),
         drawer_socket: Some("timetable"),
         daemon_socket: Some("timetable/timetable.sock"),
-        service: None,
-        service_tier: ServiceTier::OnDemand,
-        auto_enable_service: false,
+        service: Some("timetable.service"),
+        service_tier: ServiceTier::ShellCore,
+        auto_enable_service: true,
         doctor_cmd: &["timetable", "doctor"],
         fallback_doctor_cmd: &[],
         setup_hint: Some(
