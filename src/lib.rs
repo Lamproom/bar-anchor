@@ -32,7 +32,7 @@ pub mod drawer;
 #[cfg(unix)]
 pub mod drawers;
 #[cfg(unix)]
-mod gantry;
+pub mod gantry;
 pub mod handoff;
 pub mod hypr;
 #[cfg(unix)]
