@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 pub type Rgb = (u8, u8, u8);
 
+/// Recessed chrome rail for wide boards, desktop windows, sidebars, topbars, and docks.
+pub const RAIL: Rgb = (0x18, 0x1a, 0x1e);
 /// The panel, drawn at [`PANEL_ALPHA`] over whatever is behind it.
 pub const PANEL: Rgb = (0x1e, 0x20, 0x24);
 pub const PANEL_ALPHA: f64 = 0.96;
@@ -55,8 +57,9 @@ pub const HINT: Rgb = (0x4b, 0x51, 0x5b);
 
 /// Every token by its CSS name (`@ba_<name>`), for stylesheets and for
 /// anything that recolors by name.
-pub const TOKENS: [(&str, Rgb); 20] = [
+pub const TOKENS: [(&str, Rgb); 21] = [
     ("panel", PANEL),
+    ("rail", RAIL),
     ("border", BORDER),
     ("tile", TILE),
     ("tile_hover", TILE_HOVER),
@@ -171,6 +174,7 @@ pub struct Palette {
     pub id: ThemeId,
     pub panel: Rgb,
     pub panel_alpha: f64,
+    pub rail: Rgb,
     pub border: Rgb,
     pub tile: Rgb,
     pub tile_hover: Rgb,
@@ -206,6 +210,7 @@ impl Palette {
                 id,
                 panel: PANEL,
                 panel_alpha: PANEL_ALPHA,
+                rail: RAIL,
                 border: BORDER,
                 tile: TILE,
                 tile_hover: TILE_HOVER,
@@ -237,6 +242,7 @@ impl Palette {
                 id,
                 panel: (0x22, 0x20, 0x1f),
                 panel_alpha: 0.97,
+                rail: (0x1c, 0x1a, 0x19),
                 border: (0x5c, 0x52, 0x4b),
                 tile: (0x2e, 0x2b, 0x29),
                 tile_hover: (0x3a, 0x36, 0x33),
@@ -268,6 +274,7 @@ impl Palette {
                 id,
                 panel: (0x18, 0x18, 0x25),
                 panel_alpha: 0.96,
+                rail: (0x14, 0x14, 0x20),
                 border: (0x45, 0x47, 0x5a),
                 tile: (0x23, 0x24, 0x36),
                 tile_hover: (0x2e, 0x30, 0x44),
@@ -299,6 +306,7 @@ impl Palette {
                 id,
                 panel: (0x1a, 0x1b, 0x26),
                 panel_alpha: 0.96,
+                rail: (0x16, 0x17, 0x21),
                 border: (0x41, 0x48, 0x68),
                 tile: (0x24, 0x28, 0x3b),
                 tile_hover: (0x2f, 0x35, 0x49),
@@ -330,6 +338,7 @@ impl Palette {
                 id,
                 panel: (0x19, 0x17, 0x24),
                 panel_alpha: 0.96,
+                rail: (0x15, 0x13, 0x1f),
                 border: (0x40, 0x3d, 0x52),
                 tile: (0x23, 0x20, 0x33),
                 tile_hover: (0x2d, 0x2a, 0x40),
@@ -361,6 +370,7 @@ impl Palette {
                 id,
                 panel: (0x1f, 0x1f, 0x28),
                 panel_alpha: 0.97,
+                rail: (0x1a, 0x1a, 0x22),
                 border: (0x54, 0x54, 0x6d),
                 tile: (0x2a, 0x2a, 0x37),
                 tile_hover: (0x36, 0x36, 0x46),
@@ -392,6 +402,7 @@ impl Palette {
                 id,
                 panel: (0xf7, 0xf3, 0xea),
                 panel_alpha: 0.98,
+                rail: (0xea, 0xe3, 0xd5),
                 border: (0xbf, 0xb5, 0xa3),
                 tile: (0xec, 0xe6, 0xd8),
                 tile_hover: (0xe2, 0xda, 0xc8),
@@ -423,6 +434,7 @@ impl Palette {
                 id,
                 panel: (0xef, 0xf1, 0xf5),
                 panel_alpha: 0.98,
+                rail: (0xe3, 0xe6, 0xee),
                 border: (0xac, 0xb0, 0xbe),
                 tile: (0xe6, 0xe9, 0xef),
                 tile_hover: (0xdc, 0xe0, 0xe8),
@@ -453,9 +465,10 @@ impl Palette {
         }
     }
 
-    pub fn tokens(&self) -> [(&'static str, Rgb); 20] {
+    pub fn tokens(&self) -> [(&'static str, Rgb); 21] {
         [
             ("panel", self.panel),
+            ("rail", self.rail),
             ("border", self.border),
             ("tile", self.tile),
             ("tile_hover", self.tile_hover),
@@ -520,7 +533,7 @@ impl Palette {
         s.push_str(&self.css_tokens());
         if self.id.is_light() {
             s.push_str(&format!(
-                ".panel {{ box-shadow: 0 22px 52px rgba(27, 24, 20, 0.22), 0 0 0 1px rgba(27, 24, 20, 0.12); }}\n\
+                ".panel {{ box-shadow: 0 22px 52px rgba(27, 24, 20, 0.22), 0 0 0 1px rgba(27, 24, 20, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.72); }}\n\
                  .menu {{ box-shadow: 0 14px 34px rgba(27, 24, 20, 0.20); }}\n\
                  window.drawer.scrim {{ background: {}; }}\n\
                  window.drawer.scrim.scrim-strong {{ background: {}; }}\n",
@@ -771,6 +784,7 @@ mod tests {
         vec![
             ("panel", p.panel),
             ("panel worst", panel),
+            ("rail", p.rail),
             ("tile", p.tile),
             ("hover, active tab", p.tile_hover),
             ("selected tile", mix(p.tile, p.accent, SELECTED_TILE_TINT)),
@@ -934,6 +948,7 @@ mod tests {
     fn tokens_are_css() {
         let css = css_tokens();
         assert!(css.contains("@define-color ba_panel rgba(30, 32, 36, 0.96);"));
+        assert!(css.contains("@define-color ba_rail #181a1e;"));
         assert!(css.contains("@define-color ba_stop #ea858e;"));
         assert!(css.contains("@define-color ba_burn #e29980;"));
         assert_eq!(css.lines().count(), TOKENS.len());
@@ -974,6 +989,7 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
         assert_eq!(json_val["theme"], "gruvbox");
         assert_eq!(json_val["light"], false);
+        assert!(json_val["colors"]["rail"].is_string());
         assert!(json_val["colors"]["burn"].is_string());
         assert_eq!(json_val["colors"]["scrim_subtle"], "rgba(10, 12, 16, 0.26)");
         assert_eq!(json_val["colors"]["scrim_strong"], "rgba(10, 12, 16, 0.48)");

@@ -227,6 +227,7 @@ fn load_override(p: &TrackedCss, f: &std::path::Path) {
 #[derive(Debug, Clone, Copy)]
 pub struct Ink {
     pub panel: (f64, f64, f64),
+    pub rail: (f64, f64, f64),
     pub border: (f64, f64, f64),
     pub tile: (f64, f64, f64),
     pub tile_hover: (f64, f64, f64),
@@ -267,6 +268,7 @@ impl Ink {
             };
         Self {
             panel: get("ba_panel", |p| p.panel),
+            rail: get("ba_rail", |p| p.rail),
             border: get("ba_border", |p| p.border),
             tile: get("ba_tile", |p| p.tile),
             tile_hover: get("ba_tile_hover", |p| p.tile_hover),

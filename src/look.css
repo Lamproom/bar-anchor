@@ -22,7 +22,7 @@ window.drawer tooltip { background: @ba_menu; color: @ba_fg; border: 1px solid @
   background: @ba_menu;
   border: 1px solid @ba_border;
   border-radius: 16px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(0, 0, 0, 0.35), inset 0 1px 0 alpha(@ba_bright, 0.07);
   padding: 12px 12px 0 12px;
 }
 
@@ -38,27 +38,31 @@ window.drawer tooltip { background: @ba_menu; color: @ba_fg; border: 1px solid @
 .title { font-weight: bold; font-size: 14px; }
 .section { color: @ba_dim; font-size: 10px; letter-spacing: 1.5px; }
 
-/* ---- tabs ---- */
+/* ---- tabs (Direction A underline rail) ---- */
+.tabs {
+  border-bottom: 1px solid alpha(@ba_border, 0.65);
+}
 .tabs button {
   background: transparent;
-  border: 1px solid transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
   box-shadow: none;
   color: @ba_dim;
-  padding: 4px 10px;
-  border-radius: 8px;
+  padding: 4px 10px 5px 10px;
+  border-radius: 7px 7px 0 0;
   min-height: 0;
   transition: background-color 140ms, border-color 140ms, color 140ms;
 }
 .tabs button:hover { color: @ba_fg; background: alpha(@ba_fg, 0.05); }
 .tabs button.active {
-  background: alpha(@ba_accent, 0.12);
-  border-color: alpha(@ba_accent, 0.40);
+  background: alpha(@ba_accent, 0.08);
+  border-bottom-color: @ba_accent;
   color: @ba_bright;
   font-weight: bold;
 }
 .tabs button .count { color: @ba_dim; margin-left: 5px; font-weight: normal; }
 .tabs button .alert { color: @ba_stop; margin-left: 5px; font-weight: bold; }
-.tabs.compact button { padding: 4px 7px; }
+.tabs.compact button { padding: 4px 7px 5px 7px; }
 
 entry.search, window.drawer entry {
   background: @ba_well;
@@ -315,12 +319,12 @@ levelbar.meter.over block.filled { background: @ba_stop; }
 
 .k-card {
   background: @ba_tile;
-  border: 1px solid alpha(@ba_border, 0.55);
+  border: 1px solid transparent;
   border-radius: 11px;
   padding: 10px 11px;
   color: @ba_fg;
 }
-.k-card.k-quiet { border-color: alpha(@ba_border, 0.50); }
+.k-card.k-quiet { border-color: transparent; }
 .k-card.k-outline.k-go { border-color: alpha(@ba_go, 0.72); }
 .k-card.k-outline.k-frost { border-color: alpha(@ba_frost, 0.72); }
 .k-card.k-outline.k-caution { border-color: alpha(@ba_caution, 0.72); }
@@ -330,17 +334,26 @@ levelbar.meter.over block.filled { background: @ba_stop; }
 .k-card.k-outline.k-idle { border-color: alpha(@ba_border, 0.65); }
 
 /* Tinted fills stay <= 0.08 on tile (0 on violet) for >= 4.5:1 across all themes. */
-.k-card.k-tint.k-go { border-color: alpha(@ba_go, 0.72); background: mix(@ba_tile, @ba_go, 0.06); }
-.k-card.k-tint.k-frost { border-color: alpha(@ba_frost, 0.72); background: mix(@ba_tile, @ba_frost, 0.06); }
-.k-card.k-tint.k-caution { border-color: alpha(@ba_caution, 0.74); background: mix(@ba_tile, @ba_caution, 0.06); }
-.k-card.k-tint.k-burn { border-color: alpha(@ba_burn, 0.74); background: mix(@ba_tile, @ba_burn, 0.07); }
-.k-card.k-tint.k-stop { border-color: alpha(@ba_stop, 0.78); background: mix(@ba_tile, @ba_stop, 0.07); }
-.k-card.k-tint.k-violet { border-color: alpha(@ba_violet, 0.72); }
+.k-card.k-tint.k-go { border-color: transparent; border-left: 3px solid @ba_go; border-radius: 4px 11px 11px 4px; background: mix(@ba_tile, @ba_go, 0.06); }
+.k-card.k-tint.k-frost { border-color: transparent; border-left: 3px solid @ba_frost; border-radius: 4px 11px 11px 4px; background: mix(@ba_tile, @ba_frost, 0.06); }
+.k-card.k-tint.k-caution { border-color: transparent; border-left: 3px solid @ba_caution; border-radius: 4px 11px 11px 4px; background: mix(@ba_tile, @ba_caution, 0.06); }
+.k-card.k-tint.k-burn { border-color: transparent; border-left: 3px solid @ba_burn; border-radius: 4px 11px 11px 4px; background: mix(@ba_tile, @ba_burn, 0.07); }
+.k-card.k-tint.k-stop { border-color: transparent; border-left: 3px solid @ba_stop; border-radius: 4px 11px 11px 4px; background: mix(@ba_tile, @ba_stop, 0.07); }
+.k-card.k-tint.k-violet { border-color: transparent; border-left: 3px solid @ba_violet; border-radius: 4px 11px 11px 4px; }
 
 .k-card.k-selected {
   border-color: @ba_accent;
   background: mix(@ba_tile, @ba_accent, 0.08);
 }
+
+/* 5-step em scale, opt-in literal ligature suppression, and wide-board rail surface. */
+.k-micro { font-size: 0.82em; }
+.k-meta { font-size: 0.90em; color: @ba_dim; }
+.k-body { font-size: 1.00em; color: @ba_fg; }
+.k-title { font-size: 1.15em; font-weight: bold; color: @ba_bright; }
+.k-hero { font-size: 1.55em; font-weight: bold; color: @ba_bright; font-feature-settings: "tnum"; }
+.k-literal { font-feature-settings: "liga" 0, "calt" 0; }
+.k-rail { background: @ba_rail; border-color: alpha(@ba_border, 0.72); }
 
 .k-label {
   color: @ba_dim;
@@ -447,6 +460,22 @@ levelbar.meter.over block.filled { background: @ba_stop; }
 .k-row.k-selected {
   border-color: @ba_accent;
   background: mix(@ba_well, @ba_accent, 0.06);
+}
+/* Nested rows inside a card drop box borders for hairline separation. */
+.k-card .k-row {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 5px 2px;
+}
+.k-card .k-row:not(:first-child) {
+  border-top: 1px solid alpha(@ba_border, 0.42);
+}
+.k-card .k-row.k-selected {
+  background: alpha(@ba_accent, 0.08);
+  border-top-color: transparent;
+  border-radius: 7px;
+  padding: 5px 7px;
 }
 .k-row-title { font-weight: bold; color: @ba_bright; font-size: 0.95em; }
 .k-row-val { font-size: 0.86em; }
@@ -654,4 +683,141 @@ window.drawer checkbutton check:checked {
 button.flat-chip.k-mini {
   padding: 0.12em 0.50em;
   font-size: 0.84em;
+}
+button.flat-chip.k-burn {
+  background: @ba_burn;
+  border-color: @ba_burn;
+  color: @ba_ink;
+  font-weight: bold;
+}
+
+/* ---- graduated kit controls (seg, slider, filter chips, fold, chord, overlay) ---- */
+.k-seg {
+  background: @ba_well;
+  border: 1px solid alpha(@ba_border, 0.75);
+  border-radius: 8px;
+  padding: 2px;
+}
+.k-seg button {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  box-shadow: none;
+  color: @ba_dim;
+  font-size: 0.85em;
+  min-height: 0;
+  padding: 0.22em 0.65em 0.16em 0.65em;
+  transition: background-color 140ms, border-color 140ms, color 140ms;
+}
+.k-seg button:hover {
+  color: @ba_fg;
+  background: alpha(@ba_fg, 0.05);
+}
+.k-seg button.active {
+  background: @ba_tile;
+  border-color: alpha(@ba_border, 0.75);
+  color: @ba_bright;
+  font-weight: bold;
+}
+
+scale.k-slider { padding: 4px 0 2px 0; }
+scale.k-slider trough {
+  min-height: 4px;
+  border-radius: 2px;
+  background: @ba_track;
+  border: none;
+}
+scale.k-slider highlight {
+  min-height: 4px;
+  border-radius: 2px;
+  background: @ba_accent;
+  border: none;
+}
+scale.k-slider slider {
+  min-width: 12px;
+  min-height: 12px;
+  margin: -5px;
+  border-radius: 999px;
+  background: @ba_bright;
+  border: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+scale.k-slider:disabled highlight { background: @ba_idle; }
+
+.k-chips {
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: none;
+}
+button.k-chip {
+  background: transparent;
+  border: 1px solid alpha(@ba_border, 0.80);
+  border-radius: 999px;
+  box-shadow: none;
+  color: @ba_dim;
+  font-size: 0.84em;
+  min-height: 0;
+  padding: 0.18em 0.65em 0.14em 0.65em;
+  transition: background-color 140ms, border-color 140ms, color 140ms;
+}
+button.k-chip:hover {
+  color: @ba_fg;
+  background: @ba_tile_hover;
+}
+button.k-chip.active {
+  background: alpha(@ba_accent, 0.14);
+  border-color: alpha(@ba_accent, 0.60);
+  color: @ba_bright;
+  font-weight: bold;
+}
+
+.k-fold {
+  background: @ba_tile;
+  border-radius: 11px;
+}
+.k-fold-head {
+  background: transparent;
+  border: none;
+  border-radius: 11px;
+  box-shadow: none;
+  color: @ba_fg;
+  font-weight: normal;
+  min-height: 0;
+  padding: 7px 10px;
+}
+.k-fold-head:hover { background: @ba_tile_hover; }
+.k-fold .chevron {
+  color: @ba_dim;
+  transition: transform 180ms ease;
+}
+.k-fold.open .chevron { transform: rotate(90deg); }
+.k-fold-body { padding: 0 10px 8px 10px; }
+
+.k-chord-cap {
+  background: @ba_well;
+  border: 1px solid alpha(@ba_border, 0.80);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 0.14em 0.50em 0.10em 0.50em;
+}
+.k-chord-cap.k-frost { border-color: alpha(@ba_frost, 0.65); }
+.k-chord-cap.k-go { border-color: alpha(@ba_go, 0.65); }
+.k-chord-cap.k-caution { border-color: alpha(@ba_caution, 0.65); }
+.k-chord-cap.k-burn { border-color: alpha(@ba_burn, 0.65); }
+.k-chord-cap.k-stop { border-color: alpha(@ba_stop, 0.65); }
+.k-chord-cap.k-violet { border-color: alpha(@ba_violet, 0.65); }
+.k-chord-text {
+  color: @ba_bright;
+  font-size: 0.82em;
+  font-weight: bold;
+  font-feature-settings: "tnum";
+}
+
+.k-overlay-card {
+  background: @ba_menu;
+  border: 1px solid @ba_border;
+  border-radius: 13px;
+  padding: 10px 12px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.50);
 }

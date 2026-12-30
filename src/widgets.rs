@@ -125,11 +125,12 @@ pub fn set_status(w: &impl IsA<gtk::Widget>, s: Status) {
     w.add_css_class(s.class());
 }
 
-/// The top of a drawer: a lamp, the app's name over a line about its state,
-/// and a chip that names the state.
+/// The top of a drawer: a vector Fresnel lens (or fallback glyph lamp), the
+/// app's name over a line about its state, and a chip that names the state.
 #[derive(Clone)]
 pub struct Header {
     pub root: gtk::Box,
+    pub lens: gtk::DrawingArea,
     pub lamp: gtk::Label,
     pub brand: gtk::Label,
     pub sub: gtk::Label,
@@ -142,6 +143,57 @@ impl Header {
         lamp.set_valign(gtk::Align::Center);
         // The chip says the same in words.
         lamp.set_accessible_role(gtk::AccessibleRole::Presentation);
+        lamp.set_visible(false);
+
+        let lens = gtk::DrawingArea::new();
+        lens.set_content_width(16);
+        lens.set_content_height(16);
+        lens.set_halign(gtk::Align::Center);
+        lens.set_valign(gtk::Align::Center);
+        lens.add_css_class("lamp");
+        lens.add_css_class("lens");
+        lens.add_css_class("idle");
+        lens.set_accessible_role(gtk::AccessibleRole::Presentation);
+
+        let lamp_draw = lamp.downgrade();
+        lens.set_draw_func(move |area, cr, w, h| {
+            let c = lamp_draw
+                .upgrade()
+                .map(|l| l.color())
+                .unwrap_or_else(|| area.color());
+            let (r, g, b) = (c.red() as f64, c.green() as f64, c.blue() as f64);
+            let cx = w as f64 * 0.5;
+            let cy = h as f64 * 0.5;
+            cr.set_line_width(1.2);
+            cr.set_source_rgba(r, g, b, 0.35);
+            cr.arc(cx, cy, 6.6, 0.0, std::f64::consts::TAU);
+            let _ = cr.stroke();
+            cr.set_source_rgba(r, g, b, 0.68);
+            cr.arc(cx, cy, 4.2, 0.0, std::f64::consts::TAU);
+            let _ = cr.stroke();
+            cr.set_source_rgba(r, g, b, 0.98);
+            cr.arc(cx, cy, 2.2, 0.0, std::f64::consts::TAU);
+            let _ = cr.fill();
+        });
+
+        // Apps that replace header.lamp with a domain glyph automatically swap
+        // out the Fresnel lens so custom icons keep working unchanged.
+        let lens_lbl = lens.downgrade();
+        lamp.connect_notify_local(Some("label"), move |l, _| {
+            if let Some(lens) = lens_lbl.upgrade() {
+                let txt = l.text();
+                let custom = !txt.is_empty() && txt.as_str() != "\u{25cf}";
+                l.set_visible(custom);
+                lens.set_visible(!custom);
+            }
+        });
+        let lens_cls = lens.downgrade();
+        lamp.connect_notify_local(Some("css-classes"), move |_, _| {
+            if let Some(lens) = lens_cls.upgrade() {
+                lens.queue_draw();
+            }
+        });
+
         let brand = label(brand, &["brand"]);
         let sub = label("", &["sub"]);
         sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -156,16 +208,24 @@ impl Header {
         chip.set_visible(false);
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         root.add_css_class("header");
+        root.append(&lens);
         root.append(&lamp);
         root.append(&who);
         root.append(&chip);
         Header {
             root,
+            lens,
             lamp,
             brand,
             sub,
             chip,
         }
+    }
+
+    /// Shows or hides the built-in vector Fresnel lens (for apps that prepend
+    /// a custom Cairo mark).
+    pub fn set_lens(&self, visible: bool) {
+        self.lens.set_visible(visible);
     }
 
     /// The line under the name; empty hides it.
@@ -174,11 +234,13 @@ impl Header {
         self.sub.set_visible(!text.is_empty());
     }
 
-    /// Colors the lamp and the chip, and puts `chip` in the chip. An empty
+    /// Colors the lens, lamp and chip, and puts `chip` in the chip. An empty
     /// `chip` hides it.
     pub fn set_tone(&self, status: Status, chip: &str) {
+        set_status(&self.lens, status);
         set_status(&self.lamp, status);
         set_status(&self.chip, status);
+        self.lens.queue_draw();
         self.chip.set_text(chip);
         self.chip.set_visible(!chip.is_empty());
     }
@@ -883,6 +945,51 @@ impl Footer {
     }
 }
 
+/// How long a freshly rendered stateful action button ignores clicks.
+pub const GUARD: Duration = Duration::from_millis(400);
+
+/// Anti-misclick guard for stateful primary buttons: ignores presses until
+/// `wait` has passed since [`Guard::arm`], so the second click of a fast
+/// double-click cannot activate a button that just appeared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Guard {
+    wait: Duration,
+    armed_at: Option<Instant>,
+}
+
+impl Default for Guard {
+    fn default() -> Self {
+        Guard::new(GUARD)
+    }
+}
+
+impl Guard {
+    pub fn new(wait: Duration) -> Guard {
+        Guard {
+            wait,
+            armed_at: None,
+        }
+    }
+
+    /// Marks the control as freshly shown at `now`.
+    pub fn arm(&mut self, now: Instant) {
+        self.armed_at = Some(now);
+    }
+
+    /// Clears the guard immediately.
+    pub fn clear(&mut self) {
+        self.armed_at = None;
+    }
+
+    /// True once `wait` has elapsed since `arm`, or when unarmed.
+    pub fn ready(&self, now: Instant) -> bool {
+        match self.armed_at {
+            None => true,
+            Some(at) => now.saturating_duration_since(at) >= self.wait,
+        }
+    }
+}
+
 /// How long a guarded action has to be held.
 pub const HOLD: Duration = Duration::from_millis(1200);
 
@@ -1179,6 +1286,21 @@ mod tests {
     }
 
     #[test]
+    fn a_guard_blocks_presses_until_elapsed() {
+        let t = Instant::now();
+        let mut g = Guard::default();
+        assert!(g.ready(t));
+        g.arm(t);
+        assert!(!g.ready(t));
+        assert!(!g.ready(t + GUARD - Duration::from_millis(1)));
+        assert!(g.ready(t + GUARD));
+        g.arm(t + GUARD);
+        assert!(!g.ready(t + GUARD));
+        g.clear();
+        assert!(g.ready(t + GUARD));
+    }
+
+    #[test]
     fn a_hold_runs_its_whole_time_and_is_matched_by_key() {
         let t = Instant::now();
         let h = Hold::new(Some(38u32), t, HOLD);
@@ -1417,9 +1539,19 @@ mod tests {
 
         // The header and the rest.
         let h = Header::new("TANNOY");
+        assert!(h.lens.is_visible() && !h.lamp.is_visible());
         h.set_tone(Status::Stop, "failed");
+        assert!(h.lens.has_css_class("stop") && !h.lens.has_css_class("idle"));
         assert!(h.lamp.has_css_class("stop") && !h.lamp.has_css_class("idle"));
         assert!(h.chip.has_css_class("stop") && h.chip.is_visible());
+        h.set_lens(false);
+        assert!(!h.lens.is_visible());
+        h.set_lens(true);
+        assert!(h.lens.is_visible());
+        h.lamp.set_text("X");
+        assert!(h.lamp.is_visible() && !h.lens.is_visible());
+        h.lamp.set_text("\u{25cf}");
+        assert!(!h.lamp.is_visible() && h.lens.is_visible());
         h.set_tone(Status::Burn, "portal");
         assert!(h.lamp.has_css_class("burn") && !h.lamp.has_css_class("stop"));
         assert!(h.chip.has_css_class("burn") && h.chip.is_visible());

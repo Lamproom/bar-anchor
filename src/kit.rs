@@ -11,8 +11,9 @@ use crate::widgets::{self, Status};
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 mod wrap_imp {
     use super::*;
@@ -831,6 +832,223 @@ pub fn legend_bar(items: &[(&str, Option<Status>, bool)]) -> WrapBox {
     wb
 }
 
+/// Key-chord chip where `font-size` lives strictly on the inner label so
+/// GTK padding scales cleanly in `em` without compounding.
+pub fn chord_chip(chord: &str, tone: Option<Status>) -> gtk::Box {
+    let chip = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    chip.add_css_class("k-chord-cap");
+    if let Some(t) = tone {
+        chip.add_css_class(tone_class(Some(t)));
+    }
+    chip.set_valign(gtk::Align::Center);
+    let txt = widgets::label(chord, &["k-chord-text", "num"]);
+    txt.set_valign(gtk::Align::Center);
+    txt.set_ellipsize(gtk::pango::EllipsizeMode::None);
+    chip.append(&txt);
+    chip
+}
+
+/// Press-again confirmation button for destructive actions. First click arms
+/// for 3 seconds (`confirm_label`, `.k-burn`); second click executes and
+/// disables the button while the caller acts on it.
+pub fn confirm_button(
+    idle_label: &str,
+    confirm_label: &str,
+    on_confirm: impl Fn() + 'static,
+) -> gtk::Button {
+    let btn = gtk::Button::with_label(idle_label);
+    btn.add_css_class("flat-chip");
+    btn.add_css_class("k-mini");
+    btn.set_focus_on_click(false);
+    let armed = Rc::new(Cell::new(false));
+    let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+    let idle = idle_label.to_owned();
+    let confirm = confirm_label.to_owned();
+
+    let timer_destroy = timer.clone();
+    btn.connect_destroy(move |_| {
+        if let Some(id) = timer_destroy.borrow_mut().take() {
+            id.remove();
+        }
+    });
+
+    let armed_c = armed.clone();
+    let timer_c = timer.clone();
+    let btn_weak = btn.downgrade();
+    btn.connect_clicked(move |b| {
+        if armed_c.get() {
+            if let Some(id) = timer_c.borrow_mut().take() {
+                id.remove();
+            }
+            armed_c.set(false);
+            b.remove_css_class("k-burn");
+            b.set_label(&idle);
+            b.set_sensitive(false);
+            on_confirm();
+            return;
+        }
+        armed_c.set(true);
+        b.add_css_class("k-burn");
+        b.set_label(&confirm);
+        let a2 = armed_c.clone();
+        let t2 = timer_c.clone();
+        let bw = btn_weak.clone();
+        let idle2 = idle.clone();
+        let src = glib::timeout_add_local_once(Duration::from_secs(3), move || {
+            t2.borrow_mut().take();
+            a2.set(false);
+            if let Some(btn) = bw.upgrade() {
+                btn.remove_css_class("k-burn");
+                btn.set_label(&idle2);
+            }
+        });
+        if let Some(old) = timer_c.borrow_mut().replace(src) {
+            old.remove();
+        }
+    });
+    btn
+}
+
+/// Compact segmented control inside a recessed `@ba_well` track.
+pub fn segmented<T: Copy + Eq + 'static>(
+    items: &[(T, &str)],
+    active: T,
+    on_change: impl Fn(T) + 'static,
+) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    row.add_css_class("k-seg");
+    row.set_valign(gtk::Align::Center);
+    let buttons: Rc<RefCell<Vec<(T, gtk::Button)>>> = Rc::new(RefCell::new(Vec::new()));
+    let cb = Rc::new(on_change);
+    for &(id, text) in items {
+        let btn = gtk::Button::with_label(text);
+        btn.set_focus_on_click(false);
+        if id == active {
+            btn.add_css_class("active");
+        }
+        let buttons_c = buttons.clone();
+        let cb_c = cb.clone();
+        btn.connect_clicked(move |_| {
+            for (bid, b) in buttons_c.borrow().iter() {
+                if *bid == id {
+                    b.add_css_class("active");
+                } else {
+                    b.remove_css_class("active");
+                }
+            }
+            cb_c(id);
+        });
+        row.append(&btn);
+        buttons.borrow_mut().push((id, btn));
+    }
+    row
+}
+
+/// Wrapping strip of filter pills with optional tabular count badges.
+pub fn filter_chips<T: Copy + Eq + 'static>(
+    items: &[(T, &str, Option<u32>)],
+    active: T,
+    on_pick: impl Fn(T) + 'static,
+) -> WrapBox {
+    let wb = WrapBox::new(5, 4);
+    wb.add_css_class("k-chips");
+    let buttons: Rc<RefCell<Vec<(T, gtk::Button)>>> = Rc::new(RefCell::new(Vec::new()));
+    let cb = Rc::new(on_pick);
+    for &(id, name, count) in items {
+        let label_text = match count {
+            Some(n) => format!("{name} {n}"),
+            None => name.to_owned(),
+        };
+        let btn = gtk::Button::with_label(&label_text);
+        btn.add_css_class("k-chip");
+        btn.set_focus_on_click(false);
+        if id == active {
+            btn.add_css_class("active");
+        }
+        let buttons_c = buttons.clone();
+        let cb_c = cb.clone();
+        btn.connect_clicked(move |_| {
+            for (bid, b) in buttons_c.borrow().iter() {
+                if *bid == id {
+                    b.add_css_class("active");
+                } else {
+                    b.remove_css_class("active");
+                }
+            }
+            cb_c(id);
+        });
+        wb.append(&btn);
+        buttons.borrow_mut().push((id, btn));
+    }
+    wb
+}
+
+/// Collapsible card section with an animated disclosure chevron.
+pub fn fold(
+    title: &str,
+    detail: Option<&str>,
+    open: bool,
+    body: &impl IsA<gtk::Widget>,
+) -> gtk::Box {
+    let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    outer.add_css_class("k-fold");
+    if open {
+        outer.add_css_class("open");
+    }
+
+    let head = gtk::Button::new();
+    head.add_css_class("k-fold-head");
+    head.set_focus_on_click(false);
+    let hrow = gtk::Box::new(gtk::Orientation::Horizontal, 7);
+    let chev = widgets::label("\u{25b8}", &["chevron"]);
+    chev.set_valign(gtk::Align::Center);
+    let title_lbl = ellipsized(title, &["bright"], gtk::pango::EllipsizeMode::End);
+    title_lbl.set_hexpand(true);
+    title_lbl.set_valign(gtk::Align::Center);
+    hrow.append(&chev);
+    hrow.append(&title_lbl);
+    if let Some(d) = detail.filter(|s| !s.is_empty()) {
+        let dl = ellipsized(d, &["k-meta", "num"], gtk::pango::EllipsizeMode::End);
+        dl.set_valign(gtk::Align::Center);
+        hrow.append(&dl);
+    }
+    head.set_child(Some(&hrow));
+
+    let body_wrap = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    body_wrap.add_css_class("k-fold-body");
+    body_wrap.append(body.as_ref());
+    body_wrap.set_visible(open);
+
+    let outer_w = outer.downgrade();
+    let body_w = body_wrap.downgrade();
+    head.connect_clicked(move |_| {
+        if let (Some(o), Some(bw)) = (outer_w.upgrade(), body_w.upgrade()) {
+            let next = !bw.is_visible();
+            bw.set_visible(next);
+            if next {
+                o.add_css_class("open");
+            } else {
+                o.remove_css_class("open");
+            }
+        }
+    });
+
+    outer.append(&head);
+    outer.append(&body_wrap);
+    outer
+}
+
+/// Shared horizontal slider/scrubber styled by `scale.k-slider`.
+pub fn slider(min: f64, max: f64, value: f64) -> gtk::Scale {
+    let hi = if max > min { max } else { min + 1.0 };
+    let sc = gtk::Scale::with_range(gtk::Orientation::Horizontal, min, hi, (hi - min) / 100.0);
+    sc.add_css_class("k-slider");
+    sc.set_draw_value(false);
+    sc.set_hexpand(true);
+    sc.set_value(value.clamp(min, hi));
+    sc
+}
+
 /// Aligned multi-column table grid with subtle header row.
 pub fn table_grid(headers: &[&str], rows: Vec<Vec<gtk::Widget>>) -> gtk::Grid {
     let grid = gtk::Grid::new();
@@ -1122,6 +1340,24 @@ pub(crate) mod tests {
                     label("eth0", &["k-table-cell", "bright"]).upcast(),
                     label("192.0.2.1", &["k-table-cell", "dim"]).upcast(),
                 ]],
+            ));
+
+            content.append(&badge_row([
+                chord_chip("Super+D", Some(Status::Frost)).upcast(),
+                confirm_button("Revoke", "Confirm?", || {}).upcast(),
+            ]));
+            content.append(&segmented(&[(0, "1m"), (1, "1h"), (2, "1d")], 1, |_| {}));
+            content.append(&filter_chips(
+                &[(0, "All", Some(12)), (1, "Alerts", Some(2))],
+                0,
+                |_| {},
+            ));
+            content.append(&slider(0.0, 100.0, 62.0));
+            content.append(&fold(
+                "Details",
+                Some("2 rows"),
+                false,
+                &label("Hidden body", &["k-meta"]),
             ));
 
             let (scroll_overlay, _scroll) = scroll_body(&content);

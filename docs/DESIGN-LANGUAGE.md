@@ -8,12 +8,12 @@ This document is the UI specification for the Lamproom suite: the 18 bar lamps, 
 
 Every app pins `bar-anchor` by git tag, yet UI rules evolved independently across 19 repositories. Compare any app against this spec when reviewing a UI PR, upgrading a `bar-anchor` tag, or auditing drift:
 
-1. Check the app's pinned `bar-anchor` tag against the latest release (`v0.13.0` as of 2026-12-30).
+1. Check the app's pinned `bar-anchor` tag against the latest release (`v0.15.0` as of 2026-12-30).
 2. Run the static checks: zero hardcoded hex colors (`bar_anchor::kit::has_hex_color`), only defined `@ba_*` tokens, zero `@ba_ink` used as a background fill, and `em` font sizing with no rules below `0.81em` (`10.4px` at `1.0x`).
 3. Run the runtime checks on a display: `kit::assert_width_fit` at default and large scale, `kit::assert_font_floor` at `DEFAULT_FONT_FLOOR_PX * scale.factor()`, and visual inspection in both `Nord` (dark) and `Paper` (light).
 4. Walk the 15-point checklist in section 9 and record deviations in section 8.
 
-Sections 2 through 7 lock current v1 contracts (what `bar-anchor v0.13.0` implements and enforces). Section 8 records the 2026-12-30 drift audit across all 19 apps. Section 10 holds proposed v2 evolution candidates pending selection.
+Sections 2 through 7 lock the v2.0 Direction A contracts implemented in `bar-anchor v0.15.0`. Section 8 records the 2026-12-30 drift audit across all 19 apps. Section 10 records the locked v2.0 decision and phased rollout status.
 
 ## 2. Design philosophy and non-negotiable principles
 
@@ -27,7 +27,8 @@ Sections 2 through 7 lock current v1 contracts (what `bar-anchor v0.13.0` implem
 - Guarded actions use one of three shared patterns:
   - Hold to confirm: `widgets::Hold` (`1200ms`, `progressbar.hold`).
   - Press twice within a window: `widgets::Again` (`4s`).
-  - Press-again button confirm: arms for `3s` with `Confirm?` styling before executing (currently in `depot::kit::confirm_action_button`; queued for graduation).
+  - Press-again button confirm: arms for `3s` with `Confirm?` styling before executing (`bar_anchor::kit::confirm_button`).
+- Fresh-button anti-misclick guard: stateful primary buttons ignore presses for `400ms` after appearing (`bar_anchor::widgets::Guard`, `GUARD`).
 
 ### Zero-scale spring physics
 - Never animate a drawer or widget with GSK or CSS scale transforms. GTK re-rasterizes text at every new scale and Pango retains each scaled font for the process lifetime.
@@ -76,13 +77,14 @@ Wide drawers (`<= 700px`) such as `Switchyard` (640px) still trigger `config::ef
 
 ## 4. Color tokens and surface elevation ladder
 
-`bar-anchor/src/palette.rs` defines 20 `@ba_*` tokens, emitted into CSS by `palette::css_tokens()` and into `theme.json` for non-GTK consumers (`Signal Box`, `Waybill`, `Depot`). `bar-anchor/src/look.rs` exposes the live resolved values to Cairo drawing code via `Ink::of(widget)`.
+`bar-anchor/src/palette.rs` defines 21 `@ba_*` tokens, emitted into CSS by `palette::css_tokens()` and into `theme.json` for non-GTK consumers (`Signal Box`, `Waybill`, `Depot`). `bar-anchor/src/look.rs` exposes the live resolved values to Cairo drawing code via `Ink::of(widget)`.
 
 ### Complete `@ba_*` token reference (Nord defaults)
 
 | Group | Token | Nord hex | Intended role |
 | :--- | :--- | :--- | :--- |
-| Surface | `@ba_well` | `#15171a` | Recessed ground behind logs, inputs, graphs, tables, and `k-row` items |
+| Surface | `@ba_well` | `#15171a` | Recessed ground strictly for logs, inputs, graphs, tables, and segmented tracks (not healthy list rows) |
+| Surface | `@ba_rail` | `#181a1e` | Recessed navigation/chrome rail for wide boards, desktop windows, sidebars, topbars, and footer docks |
 | Surface | `@ba_panel` | `#1e2024` (`0.96` alpha) | Legacy panel ground and secondary sub-surfaces (near-duplicate of `@ba_menu`) |
 | Surface | `@ba_menu` | `#1f2226` | Primary floating `.panel` and `.menu` background in `look.css` |
 | Surface | `@ba_tile` | `#2a2d32` | Raised cards (`.tile`, `.k-card`), keycaps, and secondary chips |
@@ -107,9 +109,9 @@ Wide drawers (`<= 700px`) such as `Switchyard` (640px) still trigger `config::ef
 - **Never use `@ba_ink` as a surface background.** On `Paper` (`#faf7f0`) and `Latte` (`#f7f9fc`), `@ba_ink` is light paper intended for text inside dark filled buttons. Putting it on sidebars, topbars, statusbars, or switch knobs breaks light themes.
 - **Tinted fill ceilings:** inside `.k-card.k-tint`, keep tint mixing `<= 0.08` against `@ba_tile` (`0.06` go/frost/caution, `0.07` burn/stop, `0` violet) so text stays `>= 4.5:1` on all 8 themes.
 - **Badges inside tinted or selected containers:** switch to `background: transparent` (outline-only). Violet badges inside tinted/selected cards use `background: @ba_well` to clear `4.5:1` on Nord and Gruvbox.
-- **Known token anomalies (tracked for v2 cleanup):**
-  - `@ba_panel` (`#1e2024`) and `@ba_menu` (`#1f2226`) differ by 1 to 2 RGB values. v2 should collapse them or repurpose `@ba_rail` for wide-window chrome.
-  - `BURN` mismatch: `bar-anchor/src/palette.rs:47` defines `#e29980`, while `lamproom-brand/tokens/palette.json:32` defines `#d08770`. `lamproom-brand/scripts/check.py:87-107` omits `BURN` from its parity check.
+- **Resolved token anomalies:**
+  - `@ba_panel` (`#1e2024`) and `@ba_menu` (`#1f2226`) remain near-duplicates for backwards compatibility while `@ba_rail` (`#181a1e`) now owns dedicated wide-board and window chrome.
+  - `BURN` parity: `bar-anchor/src/palette.rs` defines `BURN` as `#e29980` for WCAG text contrast; `lamproom-brand/tokens/palette.json` mirrors `burn: #e29980` (with `markBurn: #d08770` for non-text icons/lamps) and enforces both `RAIL` and `BURN` in `scripts/check.py`.
 
 ### CSS override load order (`bar_anchor::look::install`)
 1. `PRIORITY_APPLICATION`: `@ba_*` tokens + `look.css` + `config::override_css()` (scale & alpha).
@@ -126,18 +128,23 @@ Wide drawers (`<= 700px`) such as `Switchyard` (640px) still trigger `config::ef
   - `comfort`: `15px` (`1.15x`)
   - `large`: `16px` (`1.25x`)
   - `custom`: `0.8x` to `1.6x`
-- **App stylesheets use `em` exclusively** and omit manual `.scale-comfort` / `.scale-large` overrides. (Until `bar-anchor v0.14` finishes migrating older apps, keep any legacy `px` rules strictly synchronized with `config::override_css()`.)
-- **Minimum font floor:** `0.81em` (`>= 10.4px` at `1.0x`, `kit::DEFAULT_FONT_FLOOR_PX`). `kit::assert_font_floor` checks every visible non-empty `gtk::Label`.
-- **Font sizes sit on text nodes only, never containers**, so nested `em` rules never compound.
+- **App stylesheets use `em` exclusively** and omit manual `.scale-comfort` / `.scale-large` overrides. (Until `bar-anchor v0.15` finishes migrating older apps, keep any legacy `px` rules strictly synchronized with `config::override_css()`.)
+- **Singular monospace voice:** All drawers use one monospace family (`PragmataPro Liga` in local user config, `monospace` fallback in public repos and CI). The sole intentional exception is `Daypress`'s `.species-latin` botanical plate italic serif.
+- **Ligatures on by default:** `PragmataPro Liga` ligatures stay enabled everywhere by default. For copyable or security-sensitive command strings where distinguishing `--` from a joined dash matters, `.k-literal` (`font-feature-settings: "liga" 0, "calt" 0`) is available strictly opt-in.
+- **5-step `em` hierarchy** (declared on text nodes only, never containers):
+  - `.k-micro`: `0.82em` (kickers, badges, keycaps; floor `0.81em` / `10.4px` at `1.0x`)
+  - `.k-meta`: `0.90em` (subtitles, secondary values, `@ba_dim`)
+  - `.k-body`: `1.00em` (body copy, row titles)
+  - `.k-title`: `1.15em` (card titles, section heads)
+  - `.k-hero`: `1.55em` (primary numeric readouts, `tnum`)
 - **Tabular numerals:** apply `.num` (`font-feature-settings: "tnum"`) to every clock, countdown, percentage, byte rate, counter, and right-aligned metric.
-- **Disable ligatures on literal text:** apply `font-feature-settings: "liga" 0, "calt" 0` to paths, commands, flags (`--all`), git refs, and notification/agent text so `PragmataPro Liga` does not turn `--` or `->` into ligatures. (Graduating from `Telegraph`'s `.summary, .body` rule.)
 - **Local font note:** public repos and docs use self-hosted `IBM Plex Sans` and `IBM Plex Mono` (`Lamproom/brand/fonts`). `PragmataPro Liga` stays in local user config only (`~/.config/bar-anchor/style.css`).
 
 ## 6. Layout, spacing, radius, and shell anatomy
 
 ### Standard drawer stack
-1. `widgets::Header`: lamp dot (or custom Cairo instrument mark of matching size), ALL-CAPS `.brand` (`letter-spacing: 2px`), optional ellipsized `.sub` state line, right-aligned semantic `.chip` pill (`border-radius: 999px`).
-2. `widgets::Tabs`: visible tab bar (`1-9`, `Tab`/`Shift+Tab`). Use `scroll = true` and `set_compact(true)` when more than 4 tabs share a `400px` drawer.
+1. `widgets::Header`: built-in `16x16` Cairo Fresnel vector `lens` (automatically falls back to `lamp` if an app sets a custom glyph, or hides via `set_lens(false)` for custom Cairo marks like `Depot`), ALL-CAPS `.brand` (`letter-spacing: 2px`), optional ellipsized `.sub` state line, right-aligned semantic `.chip` pill (`border-radius: 999px`).
+2. `widgets::Tabs`: Direction A underline tab rail (`1-9`, `Tab`/`Shift+Tab`, `border-bottom: 2px` active indicator). Use `scroll = true` and `set_compact(true)` when more than 4 tabs share a `400px` drawer.
 3. `widgets::Notice`: single collapsible slot prioritizing `Flash` (`4s` info / `8s` error) > `Offline` (amber banner) > `Standing` (config errors).
 4. Optional filter/search entry (`entry.search`).
 5. `kit::scroll_body`: vertically scrolling body with automatic `↓ more` bottom overlay cue (appears only when content extends below the viewport).
@@ -156,10 +163,11 @@ Wide drawers (`<= 700px`) such as `Switchyard` (640px) still trigger `config::ef
 | Status chips, switch tracks, meter bars | `border-radius: 999px` |
 
 ### Card emphasis ladder (`kit::Emphasis`)
-- `Quiet`: neutral `@ba_tile` + subtle border. Use for healthy secondary info.
+- `Quiet`: neutral `@ba_tile` with no outer border noise. Use for healthy secondary info.
 - `Outline`: stronger semantic border (`alpha(..., 0.72)`), no fill tint.
-- `Tint`: semantic border + subtle tint (`<= 0.08`). Reserve for active trouble, waiting asks, or warnings.
-- `Selected`: `@ba_accent` border + subtle accent mix (`0.08` card, `0.06` `k-row`, `0.12` + `3px` inset bar on `.row.selected`).
+- `Tint`: subtle tint (`<= 0.08`, `0` on violet) with a crisp `3px` left semantic status rail (`border-radius: 4px 11px 11px 4px`). Reserve for active trouble, waiting asks, or warnings.
+- `Selected`: `@ba_accent` border + subtle accent mix (`0.08` card, `0.06` standalone `k-row`, `0.12` + `3px` inset bar on `.row.selected`).
+- Nested `.k-row` items inside `.k-card` drop box borders and use `1px` `alpha(@ba_border, 0.42)` top hairlines instead of nested boxes. Standalone `.k-row` outside `.k-card` stays bordered.
 
 ### Width discipline and stale-data behavior
 - Drawers never widen for long external text (AP names, errors, paths, agent commands). Use `kit::ellipsized` (with tooltip), `kit::wrapped`, `WrapBox` for pill strips, and `max_width_chars: 18` on right-aligned row values.
@@ -168,22 +176,16 @@ Wide drawers (`<= 700px`) such as `Switchyard` (640px) still trigger `config::ef
 
 ## 7. Component kit and graduation queue
 
-### Canonical primitives already in `bar-anchor v0.13.0`
-- `widgets`: `label`, `wrapped`, `clear`, `key_badge`, `empty`, `Status`, `Header`, `Tabs`, `Notice`, `Footer`, `Hold`, `hold_bar`, `Again`, `Spark`, `meter`, `set_meter`.
-- `kit`: `WrapLayout` / `WrapBox`, `Emphasis`, `label`, `ellipsized`, `wrapped`, `card`, `heading`, `badge`, `badge_row`, `section_kicker`, `Mark`, `mark_row`, `mark_row_detail`, `kv`, `list_row`, `SwitchHandle`, `switch_row`, `scroll_body`, `footer_hints`, `FlowEdge`, `flow_column`, `flow_node`, `flow_canvas`, `legend_bar`, `table_grid`, `assert_font_floor`, `assert_width_fit`, `has_hex_color`.
+### Canonical primitives in `bar-anchor v0.15.0`
+- `widgets`: `label`, `wrapped`, `clear`, `key_badge`, `empty`, `Status`, `Header` (with vector Fresnel `lens`), `Tabs` (underline rail), `Notice`, `Footer`, `Guard` (`400ms`), `Hold`, `hold_bar`, `Again`, `Spark`, `meter`, `set_meter`.
+- `kit`: `WrapLayout` / `WrapBox`, `Emphasis`, `label`, `ellipsized`, `wrapped`, `card`, `heading`, `badge`, `badge_row`, `section_kicker`, `Mark`, `mark_row`, `mark_row_detail`, `kv`, `list_row`, `SwitchHandle`, `switch_row`, `scroll_body`, `footer_hints`, `chord_chip`, `confirm_button`, `segmented`, `filter_chips`, `fold`, `slider`, `FlowEdge`, `flow_column`, `flow_node`, `flow_canvas`, `legend_bar`, `table_grid`, `assert_font_floor`, `assert_width_fit`, `has_hex_color`.
+- Shared CSS utilities in `look.css`: `.k-micro`, `.k-meta`, `.k-body`, `.k-title`, `.k-hero`, `.k-literal`, `.k-rail`, `.k-overlay-card`.
 
-### Graduation queue (currently duplicated across apps)
+### Remaining graduation items
 | Pattern | Duplicated in | Target primitive |
 | :--- | :--- | :--- |
-| Segmented control | `depot`, `layover`, `roundhouse`, `switchyard`, `freight` | `kit::segmented` |
-| Styled slider / scrubber | `tannoy` (`.scrub`), `points` (`.level`), `coupler` | `look.css` `scale.k-slider` |
-| Filter chip bar | `switchyard`, `telegraph`, `layover`, `concourse`, `daypress` | `kit::filter_chips` |
-| Collapsible fold section | `roundhouse` (`.fold`) | `kit::fold` |
-| Press-again confirm button | `depot::kit::confirm_action_button` | `kit::confirm_button` |
-| Key-chord chip | `depot::kit::chord_chip` | `kit::chord_chip` |
-| OSD / floating popup shell | `telegraph` (`.popup`), `points` (`.pop`), `depot-polkit` (`.auth`) | `look.css` `.k-overlay-card` |
-| Wide-board rail and inspector | `waybill`, `concourse`, `freight` | `@ba_rail` token + `kit::shell_rail` |
-| `400ms` fresh-button guard | `tablet` | `widgets::Guard` |
+| OSD / floating popup shell | `telegraph` (`.popup`), `points` (`.pop`), `depot-polkit` (`.auth`) | Migrate onto `look.css` `.k-overlay-card` |
+| Wide-board rail and inspector | `waybill`, `concourse`, `freight` | Adopt `@ba_rail` (`.k-rail`) and shared `kit::shell_rail` helper |
 
 ## 8. Cross-lamp pattern comparison and drift matrix (2026-12-30)
 
@@ -213,9 +215,10 @@ Wide drawers (`<= 700px`) such as `Switchyard` (640px) still trigger `config::ef
 
 ### 12 concrete drift clusters
 
-1. **Undefined token in `logbook`:** `logbook/crates/logbook-board/src/style.css:65` references `@ba_ok`, which does not exist in `palette.rs` (the token is `@ba_go`). GTK drops the color rule silently.
-2. **`@ba_ink` used as dark background chrome:** `freight/crates/freight-board/src/style.css:24,98,213` paints `.fr-topbar`, `.fr-sidebar`, and `.fr-statusbar` with `@ba_ink`. `depot/crates/depot-board/src/style.css:44` and `layover/crates/layover-board/src/style.css:23` paint checked switch knobs with `@ba_ink`. On `Paper` and `Latte`, `@ba_ink` is light paper, inverting those surfaces and knobs.
-3. **Brand `BURN` mismatch:** `bar-anchor/src/palette.rs:47` sets `BURN` to `#e29980`; `lamproom-brand/tokens/palette.json:32` sets it to `#d08770`. `lamproom-brand/scripts/check.py:87-107` omits `BURN` from its parity table so the check stays green.
+1. **Undefined token in `logbook`:** `logbook/crates/logbook-board/src/style.css:65` references `@ba_ok`, which does not exist in `palette.rs` (the token is `@ba_go`). Tracked in `logbook v0.9.0`.
+2. **`@ba_ink` used as dark background chrome:** `freight/crates/freight-board/src/style.css:24,98,213` paints `.fr-topbar`, `.fr-sidebar`, and `.fr-statusbar` with `@ba_ink`. `depot/crates/depot-board/src/style.css:44` and `layover/crates/layover-board/src/style.css:23` paint checked switch knobs with `@ba_ink`. Fixed in Phase 0 (`freight v0.1.1`, `layover v0.8.4`, `depot v0.8.2`).
+3. **Brand `BURN` mismatch:** `bar-anchor/src/palette.rs` sets `BURN` to `#e29980`; `lamproom-brand/tokens/palette.json` previously set it to `#d08770`, and `scripts/check.py` omitted `BURN`. Fixed in Phase 0 (`lamproom-brand` syncs `burn: #e29980`, `markBurn: #d08770`, and `rail: #181a1e`).
+4. **Signal Box maintenance mode:** `credential-broker` (`LR-04`) is in maintenance mode; its `ui.html` does not reference `--burn`, so the absent `:root` default causes no visible bug.
 4. **`depot` duplicates `bar_anchor::kit`:** `depot/crates/depot-board/src/kit.rs` is a 633-line fork of `Tablet`'s kit alongside duplicated `.k-*` CSS in `style.css` (792L), even though `depot` already pins `bar-anchor v0.13.0`.
 5. **`freight` reinvents the entire CSS layer:** Built directly on `bar-anchor v0.13.0`, `freight/crates/freight-board/src/style.css` defines 338 lines of bespoke `.fr-*` classes with zero `kit` calls, zero `em` sizing, and zero scale rules.
 6. **`bar-anchor` tag fragmentation:** Apps span six tags from `v0.8.0` (`tender`, `daypress`) through `v0.9.0` (`roundhouse`, `switchyard`, `waybill`, `logbook`, `coupler`), `v0.10.x` (`tannoy`, `telegraph`, `layover`, `points`, `lineside`, `concourse`, `timetable`), `v0.12.0` (`tablet`), and `v0.13.0` (`depot`, `freight`, `gantry`). Only `tablet` uses `bar_anchor::kit` in full.
@@ -229,7 +232,7 @@ Wide drawers (`<= 700px`) such as `Switchyard` (640px) still trigger `config::ef
 9. **Hardcoded hex colors:** `layover/crates/layover-board/src/style.css:121,276` (`#000`, `#f0a040`) and `switchyard/contrib/waybar/style.css:3-9` (6 Nord hexes).
 10. **Shell chrome inconsistency:** `Roundhouse` uses Title Case (`Header::new("Roundhouse")`) while every other `Header::new` caller uses ALL-CAPS; `switchyard`, `concourse`, `freight`, and `waybill` (wide mode) omit or bypass `Header::new`; tabs split between rounded pill buttons (`look.css`) and underline rails (`waybill`, `concourse`); footers split between single-line `Footer::set_hints` (clips past 4 hints on narrow drawers) and wrapping `kit::footer_hints`.
 11. **Control fragmentation:** Three distinct `gtk::Switch` skins (`look.css` green `36x20`, `depot`/`layover` accent `30x16` with `@ba_ink` knob), five segmented control styles, three destructive button styles (filled `@ba_stop`, outlined `@ba_stop`, alpha tint), and parallel `.tile`/`.row`/`.badge` vs `.k-card`/`.k-row`/`.k-badge` class families.
-12. **Missing ligature suppression:** Only `telegraph` disables `liga`/`calt` on external text. Paths, flags (`--all`), and command lines in `tablet`, `switchyard`, `waybill`, `depot`, and `freight` inherit `PragmataPro Liga` ligatures from the user override.
+12. **Ligature policy:** Ligatures stay ON everywhere by default (`PragmataPro Liga`). `telegraph`'s existing `liga 0, calt 0` override on `.summary, .body` is optional; `.k-literal` is the shared opt-in helper for copyable command strings.
 
 ## 9. Drift audit checklist
 
@@ -243,7 +246,7 @@ Run this checklist when adding a lamp, upgrading a `bar-anchor` tag, or reviewin
 6. No visible text resolves below `0.81em` / `10.4px` at `1.0x` (`kit::assert_font_floor`).
 7. Font sizes are declared on text nodes only, not on wrapper containers.
 8. Numeric readouts, clocks, counts, and tables apply `.num` (`tnum`).
-9. External text, paths, CLI flags, and commands apply `liga 0, calt 0`.
+9. Ligatures remain ON by default; apply `.k-literal` only where literal hyphen/arrow verification is required.
 10. Uses `bar_anchor::kit` primitives (`card`, `badge`, `list_row`, `mark_row_detail`, `kv`, `switch_row`, `scroll_body`, `footer_hints`) instead of local forks.
 11. Header brand string uses ALL-CAPS, carries a live state chip, and hides/dims cleanly when healthy.
 12. `kit::assert_width_fit` passes at both `Scale::Default` and `Scale::Large`.
@@ -251,16 +254,20 @@ Run this checklist when adding a lamp, upgrading a `bar-anchor` tag, or reviewin
 14. Switches confirm via `SwitchHandle::sync` only; keyboard wiring uses `bar_anchor::keys::attach` and `Press::yields_enter`.
 15. Visually checked in both `Nord` (dark) and `Paper` (light) with zero clipping, outline-only badges inside tinted cards, and readable contrast.
 
-## 10. Proposed v2 evolution candidates
+## 10. Locked v2.0 decision and rollout status
 
-Status: `[PROPOSED - PENDING SELECTION]`. Do not implement breaking token or shell changes until one direction (or synthesis) is locked.
+Status: `[LOCKED - v2.0]` (2026-12-30).
 
-- **Direction A: Refined signal kit (evolutionary mono).** Keeps single monospace voice, cuts nested card borders roughly in half, standardizes underline tab rails, adds a `1px` top rim highlight and `3px` left status rail on trouble cards, and migrates all apps to `em` sizing. Lowest risk, smallest diff.
-- **Direction B: Control room instrument (recommended core).** Dual-voice typography (`IBM Plex Sans` for titles/prose, mono with `tnum` and `liga 0` for telemetry/kickers/keycaps), Fresnel bullseye or mini-instrument header mark, `2px` top signal bezel on active/trouble cards, recessed `@ba_well` strictly for live graphs/logs/inputs, matte plates for controls.
-- **Direction C: Editorial workbench.** Swiss timetable restraint: drops card boxes on healthy sections in favor of whitespace and `1px` hairlines, elevates only active trouble/selection/graphs, uses quiet status dots and hover-reveal secondary actions.
-- **Direction D: Modular multi-form shell.** Adds a semantic `@ba_rail` token for wide boards and desktop windows (`Switchyard`, `Waybill`, `Concourse`, `Freight`), standardizes a 3-zone adaptive layout across Bar -> Drawer -> Wide Board -> Window, and introduces a contextual footer primary-action dock pairing the #1 `Enter` action with its keycap.
-- **Recommended synthesis (B + C + D):**
-  - Adopt B's dual-voice typography (or pure mono if preferred), Fresnel header mark, and recessed-well-for-telemetry rule.
-  - Adopt C's border reduction on healthy sections so trouble cards carry immediate contrast.
-  - Adopt D's `@ba_rail` surface token, unified 5-tier scaling shell, and footer primary-action dock.
-  - Ship in four steps: Phase 0 fix concrete bugs (`logbook` `@ba_ok`, `@ba_ink` backgrounds, `lamproom-brand` `BURN` parity); Phase 1 cut `bar-anchor v0.14` with `@ba_rail`, collapsed `@ba_panel`/`@ba_menu` guidance, graduated `kit` controls, and `liga 0` utility; Phase 2 retire `.scale-*` overrides and `depot`'s forked `kit.rs`; Phase 3 align Tier 3/5 wide boards and `Freight` onto `@ba_rail`.
+Selected direction: **Direction A (refined signal kit, singular monospace with ligatures ON)** plus three structural additions:
+
+1. **`@ba_rail` token** (`#181a1e` Nord, plus all 7 sibling themes) for wide boards, desktop windows, sidebars, topbars, and docks.
+2. **Cairo vector Fresnel `Header.lens`** (with automatic fallback to `lamp` for custom domain glyphs and `set_lens(false)` for custom Cairo marks like `Depot`).
+3. **Tighter recessed-well rule:** `@ba_well` is reserved for inputs, graphs, logs, tables, and segmented tracks; nested `.k-row` items inside `.k-card` use hairline top dividers with no inner box border.
+
+Typography choice: single monospace face (`PragmataPro Liga` locally, `monospace` fallback in CI/public repos) with ligatures ON globally and the 5-step `em` scale (`.k-micro` / `.k-meta` / `.k-body` / `.k-title` / `.k-hero`). `Daypress` keeps italic serif on `.species-latin` botanical plates as a deliberate exception.
+
+### Rollout status
+- **Phase 0 (bug fixes):** `lamproom-brand` (`RAIL` + `BURN` parity), `freight v0.1.1` (`@ba_rail` + `em`), `layover v0.8.4` (hex removal + shared switch CSS), `depot v0.8.2` (`set_lens(false)` + shared switch CSS). `logbook` `@ba_ok` fix handled in `logbook v0.9.0`.
+- **Phase 1 (`bar-anchor v0.15.0`):** `@ba_rail`, `Ink::rail`, `Header.lens`, `widgets::Guard`, Direction A underline tabs and hairline/left-rail card styling, 5-step `em` utilities, `.k-literal`, `.k-rail`, `.k-overlay-card`, and graduated `kit::{chord_chip, confirm_button, segmented, filter_chips, fold, slider}`.
+- **Phase 2 (queued):** Migrate remaining `v0.8`-`v0.10` apps and `logbook` onto `v0.15.0`, replace per-app `.scale-*` CSS with pure `em`, and retire `depot`'s forked `kit.rs`.
+- **Phase 3 (queued):** Move `Switchyard`, `Waybill`, and `Concourse` wide chrome onto `@ba_rail` and shared scale rules.
