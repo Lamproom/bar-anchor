@@ -32,6 +32,11 @@ impl Compositor {
         }
     }
 
+    /// True for Niri and Niri-compatible forks (Roadbed).
+    pub fn is_niri_like(self) -> bool {
+        matches!(self, Compositor::Niri | Compositor::Roadbed)
+    }
+
     /// The compositor whose IPC answers in this environment.
     pub fn current() -> Option<Compositor> {
         compositor_kind()
@@ -558,25 +563,7 @@ pub fn windows() -> Result<Vec<Window>> {
                 } else {
                     String::new()
                 };
-                let mut list = parse_niri_windows(&wins, &ws, &outs)?;
-                if kind == Compositor::Roadbed
-                    && let Ok(rects) = crate::roadbed::window_rects_at(&sock)
-                {
-                    let by_id: BTreeMap<String, _> = rects
-                        .into_iter()
-                        .map(|r| (r.window_id.to_string(), r))
-                        .collect();
-                    for w in &mut list {
-                        if let Some(r) = by_id.get(&w.id) {
-                            w.x = r.x;
-                            w.y = r.y;
-                            w.width = r.width;
-                            w.height = r.height;
-                            w.has_geometry = true;
-                        }
-                    }
-                }
-                Ok(list)
+                parse_niri_windows(&wins, &ws, &outs)
             }
         }
     }
@@ -821,8 +808,8 @@ pub fn binds() -> Result<Vec<Bind>> {
                 detail: "sway IPC does not expose structured keybinds",
             }),
             Compositor::Niri | Compositor::Roadbed => {
-                let path = crate::niri_binds::config_file()
-                    .ok_or_else(|| Error::NotFound("niri config.kdl".into()))?;
+                let path = crate::niri_binds::config_file_for(kind)
+                    .ok_or_else(|| Error::NotFound("niri/roadbed config.kdl".into()))?;
                 crate::niri_binds::read(&path)
                     .map_err(|e| Error::Parse(format!("{}: {e}", path.display())))
             }

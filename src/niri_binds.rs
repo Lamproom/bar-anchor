@@ -8,22 +8,37 @@ use std::path::{Path, PathBuf};
 /// How deep `include` lines are followed.
 const MAX_INCLUDES: usize = 8;
 
-/// The config niri reads: `$NIRI_CONFIG`, else the user's, else the system's.
-pub(crate) fn config_file() -> Option<PathBuf> {
+/// The config read by `kind` (Niri or Roadbed).
+///
+/// Roadbed checks `$ROADBED_CONFIG`, `$NIRI_CONFIG`, `~/.config/roadbed/config.kdl`,
+/// `~/.config/niri/config.kdl`, `/etc/roadbed/config.kdl`, then `/etc/niri/config.kdl`.
+/// Niri checks `$NIRI_CONFIG`, `~/.config/niri/config.kdl`, then `/etc/niri/config.kdl`.
+pub(crate) fn config_file_for(kind: crate::wm::Compositor) -> Option<PathBuf> {
     let var = |v: &str| {
         std::env::var_os(v)
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
     };
+    let is_roadbed = kind == crate::wm::Compositor::Roadbed;
+    if is_roadbed && let Some(p) = var("ROADBED_CONFIG") {
+        return p.is_file().then_some(p);
+    }
     if let Some(p) = var("NIRI_CONFIG") {
         return p.is_file().then_some(p);
     }
-    var("XDG_CONFIG_HOME")
-        .or_else(|| var("HOME").map(|h| h.join(".config")))
-        .map(|d| d.join("niri/config.kdl"))
-        .into_iter()
-        .chain([PathBuf::from("/etc/niri/config.kdl")])
-        .find(|p| p.is_file())
+    let cfg_home = var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config")));
+    let mut candidates = Vec::new();
+    if is_roadbed && let Some(ref d) = cfg_home {
+        candidates.push(d.join("roadbed/config.kdl"));
+    }
+    if let Some(ref d) = cfg_home {
+        candidates.push(d.join("niri/config.kdl"));
+    }
+    if is_roadbed {
+        candidates.push(PathBuf::from("/etc/roadbed/config.kdl"));
+    }
+    candidates.push(PathBuf::from("/etc/niri/config.kdl"));
+    candidates.into_iter().find(|p| p.is_file())
 }
 
 /// Every bind in `path` and the files it includes. A later bind replaces an
@@ -475,6 +490,50 @@ binds {
             "binds { Mod+A x= }",
         ] {
             let _ = binds(s);
+        }
+    }
+
+    #[test]
+    fn roadbed_is_niri_like_and_prefers_roadbed_config() {
+        assert!(crate::wm::Compositor::Niri.is_niri_like());
+        assert!(crate::wm::Compositor::Roadbed.is_niri_like());
+        assert!(!crate::wm::Compositor::Sway.is_niri_like());
+        assert!(!crate::wm::Compositor::Hyprland.is_niri_like());
+
+        let d = crate::testing::Scratch::new("roadbed-config");
+        let rb = d.join("roadbed/config.kdl");
+        let nr = d.join("niri/config.kdl");
+        std::fs::create_dir_all(rb.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(nr.parent().unwrap()).unwrap();
+        std::fs::write(&nr, "").unwrap();
+        let prev_cfg = std::env::var_os("XDG_CONFIG_HOME");
+        let prev_rb = std::env::var_os("ROADBED_CONFIG");
+        let prev_nr = std::env::var_os("NIRI_CONFIG");
+        unsafe {
+            std::env::set_var("XDG_CONFIG_HOME", &*d);
+            std::env::remove_var("ROADBED_CONFIG");
+            std::env::remove_var("NIRI_CONFIG");
+        }
+        assert_eq!(
+            config_file_for(crate::wm::Compositor::Roadbed),
+            Some(nr.clone())
+        );
+        std::fs::write(&rb, "").unwrap();
+        assert_eq!(config_file_for(crate::wm::Compositor::Roadbed), Some(rb));
+        assert_eq!(config_file_for(crate::wm::Compositor::Niri), Some(nr));
+        unsafe {
+            match prev_cfg {
+                Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+                None => std::env::remove_var("XDG_CONFIG_HOME"),
+            }
+            match prev_rb {
+                Some(v) => std::env::set_var("ROADBED_CONFIG", v),
+                None => std::env::remove_var("ROADBED_CONFIG"),
+            }
+            match prev_nr {
+                Some(v) => std::env::set_var("NIRI_CONFIG", v),
+                None => std::env::remove_var("NIRI_CONFIG"),
+            }
         }
     }
 }
