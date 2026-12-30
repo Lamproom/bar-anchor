@@ -78,7 +78,7 @@ pub const APPS: &[AppSpec] = &[
         daemon_socket: Some("tannoy/tannoy.sock"),
         service: Some("tannoy.service"),
         service_tier: ServiceTier::ShellCore,
-        auto_enable_service: false,
+        auto_enable_service: true,
         doctor_cmd: &["tannoy", "doctor"],
         fallback_doctor_cmd: &[],
         setup_hint: None,
