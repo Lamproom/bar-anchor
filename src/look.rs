@@ -37,7 +37,12 @@ pub fn base_css_for(cfg: &crate::config::Config) -> String {
 
 pub(crate) fn sync_scale_classes(window: &impl IsA<gtk::Window>, scale: crate::config::Scale) {
     let window: &gtk::Window = window.as_ref();
-    let f = scale.factor();
+    // A custom scale is worked into the app's own rules (`app_css_for`); the
+    // preset classes would set their sizes over it.
+    let f = match scale {
+        crate::config::Scale::Custom(_) => 1.0,
+        preset => preset.factor(),
+    };
     if f >= 1.10 {
         window.add_css_class("scale-comfort");
     } else {
@@ -48,6 +53,35 @@ pub(crate) fn sync_scale_classes(window: &impl IsA<gtk::Window>, scale: crate::c
     } else {
         window.remove_css_class("scale-large");
     }
+}
+
+/// An app's stylesheet at `scale`. Apps size their text in pixels, with rules
+/// under `.scale-comfort` and `.scale-large` for the presets; at a custom
+/// scale every `font-size` in pixels is multiplied instead.
+fn app_css_for(css: &str, scale: crate::config::Scale) -> String {
+    let crate::config::Scale::Custom(_) = scale else {
+        return css.to_owned();
+    };
+    let f = scale.factor();
+    let mut out = String::with_capacity(css.len() + 64);
+    let mut rest = css;
+    while let Some(at) = rest.find("font-size:") {
+        let (before, tail) = rest.split_at(at + "font-size:".len());
+        out.push_str(before);
+        let num = tail.trim_start();
+        let len = num
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(num.len());
+        rest = match num[..len].parse::<f64>() {
+            Ok(px) if num[len..].starts_with("px") => {
+                out.push_str(&format!(" {:.1}", px * f));
+                &num[len..]
+            }
+            _ => tail,
+        };
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Where overrides for every drawer live.
@@ -104,11 +138,6 @@ pub fn install(
     let Some(display) = gdk::Display::default() else {
         return;
     };
-    let add = |css: &str, priority: u32| {
-        let p = gtk::CssProvider::new();
-        p.load_from_string(css);
-        gtk::style_context_add_provider_for_display(&display, &p, priority);
-    };
     let cfg = crate::config::Config::load();
     sync_scale_classes(window, cfg.scale);
     let base = Rc::new(TrackedCss::new());
@@ -118,8 +147,14 @@ pub fn install(
         &base.provider,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
+    let app_rules = Rc::new((TrackedCss::new(), app_css.to_owned()));
     if !app_css.is_empty() {
-        add(app_css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        app_rules.0.load(&app_css_for(app_css, cfg.scale));
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &app_rules.0.provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        );
     }
     // Generated suite theme sits between base/app CSS and user overrides,
     // so switching themes never touches ~/.config/bar-anchor/style.css.
@@ -161,8 +196,9 @@ pub fn install(
     let dirty_cfg = Rc::new(Cell::new(false));
     let dirty_overrides = Rc::new(Cell::new(false));
     {
-        let (base, overrides, dirty_cfg, dirty_overrides) = (
+        let (base, app_rules, overrides, dirty_cfg, dirty_overrides) = (
             base.clone(),
+            app_rules.clone(),
             overrides.clone(),
             dirty_cfg.clone(),
             dirty_overrides.clone(),
@@ -171,6 +207,7 @@ pub fn install(
             if dirty_cfg.replace(false) {
                 let cfg = crate::config::Config::load();
                 base.load(&base_css_for(&cfg));
+                app_rules.0.load(&app_css_for(&app_rules.1, cfg.scale));
                 sync_scale_classes(w, cfg.scale);
             }
             if dirty_overrides.replace(false) {
@@ -187,6 +224,7 @@ pub fn install(
         };
         if w.is_visible() {
             base.load(&base_css_for(cfg));
+            app_rules.0.load(&app_css_for(&app_rules.1, cfg.scale));
             sync_scale_classes(&w, cfg.scale);
         } else {
             dirty_cfg.set(true);
@@ -347,6 +385,17 @@ mod tests {
                 assert!(defined.contains(&name), "@ba_{name} is not a palette token");
             }
         }
+    }
+
+    #[test]
+    fn a_custom_scale_sizes_the_apps_own_text() {
+        use crate::config::Scale;
+        let css = ".a { font-size: 10px; }\n.b { font-size:12.5px; margin: 4px; }\n.c { font-size: 0.9em; }";
+        assert_eq!(app_css_for(css, Scale::Large), css);
+        assert_eq!(
+            app_css_for(css, Scale::Custom(1.1)),
+            ".a { font-size: 11.0px; }\n.b { font-size: 13.8px; margin: 4px; }\n.c { font-size: 0.9em; }"
+        );
     }
 
     #[test]
