@@ -1259,6 +1259,8 @@ mod tests {
                 "--nocapture",
                 "--test-threads=1",
             ])
+            // The state of this machine's accessibility bus is not the test's.
+            .env("GTK_A11Y", "none")
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
