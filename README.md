@@ -119,7 +119,9 @@ process can take it on its command line from the bar's process.
 ## One look, one way to open
 
 Since 0.4.0 the drawers share more than placement, so they look and behave
-alike and a fix lands once. With the `gtk` feature:
+alike and a fix lands once. The full visual spec, token contract, 5-tier form
+taxonomy, and 19-app drift audit live in
+[docs/DESIGN-LANGUAGE.md](docs/DESIGN-LANGUAGE.md). With the `gtk` feature:
 
 | Module | What it gives a drawer |
 |---|---|
