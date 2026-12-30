@@ -19,14 +19,32 @@ pub(crate) fn config_file_for(kind: crate::wm::Compositor) -> Option<PathBuf> {
             .filter(|s| !s.is_empty())
             .map(PathBuf::from)
     };
+    config_file_from(
+        kind,
+        var("ROADBED_CONFIG"),
+        var("NIRI_CONFIG"),
+        var("XDG_CONFIG_HOME"),
+        var("HOME"),
+        Path::new("/etc"),
+    )
+}
+
+fn config_file_from(
+    kind: crate::wm::Compositor,
+    roadbed_cfg: Option<PathBuf>,
+    niri_cfg: Option<PathBuf>,
+    xdg_cfg: Option<PathBuf>,
+    home: Option<PathBuf>,
+    etc_root: &Path,
+) -> Option<PathBuf> {
     let is_roadbed = kind == crate::wm::Compositor::Roadbed;
-    if is_roadbed && let Some(p) = var("ROADBED_CONFIG") {
+    if is_roadbed && let Some(p) = roadbed_cfg {
         return p.is_file().then_some(p);
     }
-    if let Some(p) = var("NIRI_CONFIG") {
+    if let Some(p) = niri_cfg {
         return p.is_file().then_some(p);
     }
-    let cfg_home = var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config")));
+    let cfg_home = xdg_cfg.or_else(|| home.map(|h| h.join(".config")));
     let mut candidates = Vec::new();
     if is_roadbed && let Some(ref d) = cfg_home {
         candidates.push(d.join("roadbed/config.kdl"));
@@ -35,9 +53,9 @@ pub(crate) fn config_file_for(kind: crate::wm::Compositor) -> Option<PathBuf> {
         candidates.push(d.join("niri/config.kdl"));
     }
     if is_roadbed {
-        candidates.push(PathBuf::from("/etc/roadbed/config.kdl"));
+        candidates.push(etc_root.join("roadbed/config.kdl"));
     }
-    candidates.push(PathBuf::from("/etc/niri/config.kdl"));
+    candidates.push(etc_root.join("niri/config.kdl"));
     candidates.into_iter().find(|p| p.is_file())
 }
 
@@ -501,39 +519,45 @@ binds {
         assert!(!crate::wm::Compositor::Hyprland.is_niri_like());
 
         let d = crate::testing::Scratch::new("roadbed-config");
+        let etc = d.join("etc");
         let rb = d.join("roadbed/config.kdl");
         let nr = d.join("niri/config.kdl");
         std::fs::create_dir_all(rb.parent().unwrap()).unwrap();
         std::fs::create_dir_all(nr.parent().unwrap()).unwrap();
         std::fs::write(&nr, "").unwrap();
-        let prev_cfg = std::env::var_os("XDG_CONFIG_HOME");
-        let prev_rb = std::env::var_os("ROADBED_CONFIG");
-        let prev_nr = std::env::var_os("NIRI_CONFIG");
-        unsafe {
-            std::env::set_var("XDG_CONFIG_HOME", &*d);
-            std::env::remove_var("ROADBED_CONFIG");
-            std::env::remove_var("NIRI_CONFIG");
-        }
         assert_eq!(
-            config_file_for(crate::wm::Compositor::Roadbed),
+            config_file_from(
+                crate::wm::Compositor::Roadbed,
+                None,
+                None,
+                Some(d.to_path_buf()),
+                None,
+                &etc,
+            ),
             Some(nr.clone())
         );
         std::fs::write(&rb, "").unwrap();
-        assert_eq!(config_file_for(crate::wm::Compositor::Roadbed), Some(rb));
-        assert_eq!(config_file_for(crate::wm::Compositor::Niri), Some(nr));
-        unsafe {
-            match prev_cfg {
-                Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
-                None => std::env::remove_var("XDG_CONFIG_HOME"),
-            }
-            match prev_rb {
-                Some(v) => std::env::set_var("ROADBED_CONFIG", v),
-                None => std::env::remove_var("ROADBED_CONFIG"),
-            }
-            match prev_nr {
-                Some(v) => std::env::set_var("NIRI_CONFIG", v),
-                None => std::env::remove_var("NIRI_CONFIG"),
-            }
-        }
+        assert_eq!(
+            config_file_from(
+                crate::wm::Compositor::Roadbed,
+                None,
+                None,
+                Some(d.to_path_buf()),
+                None,
+                &etc,
+            ),
+            Some(rb)
+        );
+        assert_eq!(
+            config_file_from(
+                crate::wm::Compositor::Niri,
+                None,
+                None,
+                Some(d.to_path_buf()),
+                None,
+                &etc,
+            ),
+            Some(nr)
+        );
     }
 }
