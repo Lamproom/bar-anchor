@@ -440,6 +440,10 @@ if (( ! no_pkgbuild )) && [[ -n $PKGBUILD_NAME ]]; then
             ;;
         esac
       done
+      if command -v lamproom >/dev/null 2>&1; then
+        echo "==> Reloading upgraded Lamproom binaries"
+        lamproom session reload --upgraded || true
+      fi
     fi
   else
     echo "warning: $PKGBUILD_REPO not found; skipping pkgbuild update" >&2
