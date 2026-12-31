@@ -77,8 +77,8 @@ pub use wm::{
     Bind, Compositor, Error as WmError, Monitor, OutputInfo, OutputMode, OutputTransform,
     ScreencastEvent, ScreencastStatus, Window, WindowTarget, Workspace, WorkspaceRef, WorkspaceTag,
     active_window, active_workspace, binds, close, compositor_kind, dispatch_bind, exit_session,
-    focus, honors_activation, monitors, move_window, outputs, screencasting, session_locked,
-    switch_workspace, windows, workspaces,
+    focus, honors_activation, monitors, move_window, niri_like_socket, outputs, screencasting,
+    session_locked, switch_workspace, windows, workspaces,
 };
 
 /// The screen edge the bar is on.

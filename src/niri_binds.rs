@@ -90,10 +90,17 @@ fn collect(path: &Path, depth: usize, out: &mut Vec<Bind>) -> std::io::Result<()
 }
 
 fn included(from: &Path, name: &str) -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from);
+    included_with_home(from, name, home.as_deref())
+}
+
+fn included_with_home(from: &Path, name: &str, home: Option<&Path>) -> PathBuf {
     if let Some(rest) = name.strip_prefix("~/")
-        && let Some(home) = std::env::var_os("HOME")
+        && let Some(home) = home
     {
-        return PathBuf::from(home).join(rest);
+        return home.join(rest);
     }
     from.parent().unwrap_or(Path::new("")).join(name)
 }
@@ -559,5 +566,38 @@ binds {
             ),
             Some(nr)
         );
+    }
+
+    #[test]
+    fn included_expands_tilde_and_resolves_parent_relative_paths() {
+        let from = Path::new("/home/nate/.config/roadbed/config.kdl");
+        let home = Path::new("/home/nate");
+        assert_eq!(
+            included_with_home(from, "~/binds/extra.kdl", Some(home)),
+            PathBuf::from("/home/nate/binds/extra.kdl")
+        );
+        assert_eq!(
+            included_with_home(from, "../niri/config.kdl", Some(home)),
+            PathBuf::from("/home/nate/.config/roadbed/../niri/config.kdl")
+        );
+        assert_eq!(
+            included_with_home(from, "~/binds/extra.kdl", None),
+            PathBuf::from("/home/nate/.config/roadbed/~/binds/extra.kdl")
+        );
+
+        let d = crate::testing::Scratch::new("roadbed-include-rel");
+        let rb = d.join("roadbed/config.kdl");
+        let nr = d.join("niri/config.kdl");
+        std::fs::create_dir_all(rb.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(nr.parent().unwrap()).unwrap();
+        std::fs::write(&rb, "include \"../niri/config.kdl\"\n").unwrap();
+        std::fs::write(
+            &nr,
+            "binds { Mod+K hotkey-overlay-title=\"From Niri\" { spawn \"kitty\"; } }\n",
+        )
+        .unwrap();
+        let loaded = read(&rb).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].description, "From Niri");
     }
 }

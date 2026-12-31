@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 #[cfg(unix)]
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 
 /// A Wayland compositor supported by this crate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -404,6 +405,22 @@ pub fn compositor_kind() -> Option<Compositor> {
     }
 }
 
+/// Returns the active Niri-compatible IPC socket path (`$ROADBED_SOCKET` or
+/// `$NIRI_SOCKET`), if the running compositor is Roadbed or Niri.
+pub fn niri_like_socket() -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        match active().ok()? {
+            (Compositor::Roadbed | Compositor::Niri, sock) => Some(sock),
+            _ => None,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
 #[cfg(unix)]
 fn active() -> Result<(Compositor, PathBuf)> {
     let c = crate::active_candidate().ok_or(Error::NoCompositor)?;
@@ -551,21 +568,7 @@ pub fn windows() -> Result<Vec<Window>> {
     #[cfg(unix)]
     {
         let (kind, sock) = active()?;
-        match kind {
-            Compositor::Hyprland => parse_hypr_windows(&hypr_q(&sock, "j/clients")?),
-            Compositor::Sway => parse_sway_windows(&sway_q(&sock, sway::GET_TREE)?),
-            Compositor::Niri | Compositor::Roadbed => {
-                let wins = niri_q(&sock, "Windows")?;
-                let ws = niri_q(&sock, "Workspaces").unwrap_or_default();
-                let needs_outputs = niri_windows_have_pos(&wins);
-                let outs = if needs_outputs {
-                    niri_q(&sock, "Outputs").unwrap_or_default()
-                } else {
-                    String::new()
-                };
-                parse_niri_windows(&wins, &ws, &outs)
-            }
-        }
+        windows_at(&sock, kind)
     }
     #[cfg(not(unix))]
     {
@@ -936,23 +939,36 @@ pub fn session_locked() -> Result<bool> {
     #[cfg(unix)]
     {
         let (kind, sock) = active()?;
-        match kind {
-            Compositor::Hyprland => hypr::parse_locked(&hypr_q(&sock, "j/locked")?),
-            Compositor::Sway => Err(Error::Unsupported {
-                compositor: Compositor::Sway,
-                capability: "session lock query",
-                detail: "sway IPC does not expose session lock state",
-            }),
-            Compositor::Niri | Compositor::Roadbed => Err(Error::Unsupported {
-                compositor: kind,
-                capability: "session lock query",
-                detail: "niri IPC does not expose session lock state",
-            }),
-        }
+        session_locked_at(kind, &sock)
     }
     #[cfg(not(unix))]
     {
         Err(Error::NoCompositor)
+    }
+}
+
+#[cfg(unix)]
+fn session_locked_at(kind: Compositor, sock: &Path) -> Result<bool> {
+    match kind {
+        Compositor::Hyprland => hypr::parse_locked(&hypr_q(sock, "j/locked")?),
+        Compositor::Sway => Err(Error::Unsupported {
+            compositor: Compositor::Sway,
+            capability: "session lock query",
+            detail: "sway IPC does not expose session lock state",
+        }),
+        Compositor::Roadbed => match crate::roadbed::info_at(sock) {
+            Ok(info) => Ok(info.locked),
+            Err(_) => Err(Error::Unsupported {
+                compositor: Compositor::Roadbed,
+                capability: "session lock query",
+                detail: "this roadbed version does not expose session lock state",
+            }),
+        },
+        Compositor::Niri => Err(Error::Unsupported {
+            compositor: Compositor::Niri,
+            capability: "session lock query",
+            detail: "niri IPC does not expose session lock state",
+        }),
     }
 }
 
@@ -961,28 +977,40 @@ pub fn honors_activation() -> Result<bool> {
     #[cfg(unix)]
     {
         let (kind, sock) = active()?;
-        match kind {
-            Compositor::Hyprland => {
-                let raw = hypr_q(&sock, "j/getoption misc:focus_on_activate")?;
-                hypr::parse_focus_on_activate(&raw).ok_or_else(|| {
-                    Error::Parse("Hyprland j/getoption misc:focus_on_activate".into())
-                })
-            }
-            Compositor::Sway => Err(Error::Unsupported {
-                compositor: Compositor::Sway,
-                capability: "activation focus policy query",
-                detail: "sway IPC does not expose focus_on_activate policy",
-            }),
-            Compositor::Niri | Compositor::Roadbed => Err(Error::Unsupported {
-                compositor: kind,
-                capability: "activation focus policy query",
-                detail: "niri IPC does not expose focus_on_activate policy",
-            }),
-        }
+        honors_activation_at(kind, &sock)
     }
     #[cfg(not(unix))]
     {
         Err(Error::NoCompositor)
+    }
+}
+
+#[cfg(unix)]
+fn honors_activation_at(kind: Compositor, sock: &Path) -> Result<bool> {
+    match kind {
+        Compositor::Hyprland => {
+            let raw = hypr_q(sock, "j/getoption misc:focus_on_activate")?;
+            hypr::parse_focus_on_activate(&raw)
+                .ok_or_else(|| Error::Parse("Hyprland j/getoption misc:focus_on_activate".into()))
+        }
+        Compositor::Sway => Err(Error::Unsupported {
+            compositor: Compositor::Sway,
+            capability: "activation focus policy query",
+            detail: "sway IPC does not expose focus_on_activate policy",
+        }),
+        Compositor::Roadbed => match crate::roadbed::info_at(sock) {
+            Ok(info) => Ok(info.honors_activation),
+            Err(_) => Err(Error::Unsupported {
+                compositor: Compositor::Roadbed,
+                capability: "activation focus policy query",
+                detail: "this roadbed version does not expose activation focus policy",
+            }),
+        },
+        Compositor::Niri => Err(Error::Unsupported {
+            compositor: Compositor::Niri,
+            capability: "activation focus policy query",
+            detail: "niri IPC does not expose focus_on_activate policy",
+        }),
     }
 }
 
@@ -1013,7 +1041,7 @@ fn windows_at(sock: &Path, kind: Compositor) -> Result<Vec<Window>> {
     match kind {
         Compositor::Hyprland => parse_hypr_windows(&hypr_q(sock, "j/clients")?),
         Compositor::Sway => parse_sway_windows(&sway_q(sock, sway::GET_TREE)?),
-        Compositor::Niri | Compositor::Roadbed => {
+        Compositor::Niri => {
             let wins = niri_q(sock, "Windows")?;
             let ws = niri_q(sock, "Workspaces").unwrap_or_default();
             let outs = if niri_windows_have_pos(&wins) {
@@ -1022,6 +1050,47 @@ fn windows_at(sock: &Path, kind: Compositor) -> Result<Vec<Window>> {
                 String::new()
             };
             parse_niri_windows(&wins, &ws, &outs)
+        }
+        Compositor::Roadbed => {
+            let wins = niri_q(sock, "Windows")?;
+            let ws = niri_q(sock, "Workspaces").unwrap_or_default();
+            let outs = if niri_windows_have_pos(&wins) {
+                niri_q(sock, "Outputs").unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let mut list = parse_niri_windows(&wins, &ws, &outs)?;
+            if let Ok(rects) = crate::roadbed::window_rects_at(sock) {
+                merge_roadbed_window_rects(&mut list, &rects);
+            }
+            Ok(list)
+        }
+    }
+}
+
+#[cfg(any(unix, test))]
+fn merge_roadbed_window_rects(windows: &mut [Window], rects: &[crate::roadbed::RoadbedWindowRect]) {
+    let by_id: BTreeMap<u64, &crate::roadbed::RoadbedWindowRect> =
+        rects.iter().map(|r| (r.window_id, r)).collect();
+    for w in windows {
+        if !w.visible {
+            continue;
+        }
+        let Ok(id) = w.id.parse::<u64>() else {
+            continue;
+        };
+        if let Some(r) = by_id.get(&id)
+            && r.width > 0.0
+            && r.height > 0.0
+        {
+            w.x = r.x;
+            w.y = r.y;
+            w.width = r.width;
+            w.height = r.height;
+            w.has_geometry = true;
+            if w.monitor.is_none() && !r.output.is_empty() {
+                w.monitor = Some(r.output.clone());
+            }
         }
     }
 }
@@ -3093,5 +3162,194 @@ mod tests {
             assert_eq!(OutputTransform::parse(t.kdl_name()), t);
             assert_eq!(OutputTransform::parse(t.niri_ipc_name()), t);
         }
+    }
+
+    #[test]
+    fn merges_roadbed_window_rects_onto_visible_windows_only() {
+        let wins_json = r#"{"Ok":{"Windows":[
+            {"id":42,"title":"main.rs","app_id":"kitty","pid":300,"workspace_id":10,"is_focused":true,"is_floating":false,"is_urgent":false},
+            {"id":43,"title":"Chat","app_id":"Slack","pid":301,"workspace_id":10,"is_focused":false,"is_floating":true,"is_urgent":false},
+            {"id":44,"title":"Offscreen","app_id":"foot","pid":302,"workspace_id":20,"is_focused":false,"is_floating":false,"is_urgent":false}
+        ]}}"#;
+        let ws_json = r#"{"Ok":{"Workspaces":[
+            {"id":10,"idx":1,"name":"1","output":"DP-2","is_active":true,"is_focused":true,"is_urgent":false},
+            {"id":20,"idx":2,"name":"2","output":"DP-2","is_active":false,"is_focused":false,"is_urgent":false}
+        ]}}"#;
+        let mut wins = parse_niri_windows(wins_json, ws_json, "").unwrap();
+        let rects = vec![
+            crate::roadbed::RoadbedWindowRect {
+                window_id: 43,
+                app_id: "Slack".into(),
+                title: "Chat".into(),
+                output: "DP-2".into(),
+                x: 2700.0,
+                y: 120.0,
+                width: 900.0,
+                height: 700.0,
+                floating: true,
+                redaction: "none".into(),
+            },
+            crate::roadbed::RoadbedWindowRect {
+                window_id: 44,
+                app_id: "foot".into(),
+                title: "Offscreen".into(),
+                output: "DP-2".into(),
+                x: 2600.0,
+                y: 40.0,
+                width: 800.0,
+                height: 600.0,
+                floating: false,
+                redaction: "none".into(),
+            },
+        ];
+        merge_roadbed_window_rects(&mut wins, &rects);
+        let slack = wins.iter().find(|w| w.id == "43").unwrap();
+        assert!(slack.has_geometry);
+        assert_eq!(
+            (slack.x, slack.y, slack.width, slack.height),
+            (2700.0, 120.0, 900.0, 700.0)
+        );
+        let off = wins.iter().find(|w| w.id == "44").unwrap();
+        assert!(!off.has_geometry);
+        let kitty = wins.iter().find(|w| w.id == "42").unwrap();
+        assert!(!kitty.has_geometry);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn roadbed_windows_and_status_queries_use_roadbed_ipc_only() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+
+        fn serve(
+            name: &str,
+            count: usize,
+            handler: impl Fn(&str) -> &'static str + Send + 'static,
+        ) -> (
+            crate::testing::Scratch,
+            PathBuf,
+            std::thread::JoinHandle<Vec<String>>,
+        ) {
+            let dir = crate::testing::Scratch::new(name);
+            let path = dir.join("s.sock");
+            let l = UnixListener::bind(&path).unwrap();
+            let h = std::thread::spawn(move || {
+                let mut reqs = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let (mut s, _) = l.accept().unwrap();
+                    let mut line = String::new();
+                    BufReader::new(&s).read_line(&mut line).unwrap();
+                    let t = line.trim();
+                    reqs.push(t.to_owned());
+                    let reply = handler(t);
+                    s.write_all(reply.as_bytes()).unwrap();
+                    s.write_all(b"\n").unwrap();
+                }
+                reqs
+            });
+            (dir, path, h)
+        }
+
+        // Roadbed merges RoadbedWindowRects; stock Niri never queries it.
+        let (_dr, sock_rb, hr) = serve("wm-rb-wins", 4, |req| match req {
+            "\"Windows\"" => {
+                r#"{"Ok":{"Windows":[{"id":42,"title":"main.rs","app_id":"kitty","pid":300,"workspace_id":10,"is_focused":true,"is_floating":false,"is_urgent":false,"layout":{"tile_pos_in_workspace_view":[0.0,36.0],"window_offset_in_tile":[0.0,4.0],"window_size":[960.0,1000.0]}},{"id":43,"title":"Chat","app_id":"Slack","pid":301,"workspace_id":10,"is_focused":false,"is_floating":true,"is_urgent":false,"layout":{"tile_pos_in_workspace_view":null,"window_size":[800.0,600.0]}}]}}"#
+            }
+            "\"Workspaces\"" => {
+                r#"{"Ok":{"Workspaces":[{"id":10,"idx":1,"name":"code","output":"DP-2","is_active":true,"is_focused":true,"is_urgent":false}]}}"#
+            }
+            "\"Outputs\"" => {
+                r#"{"Ok":{"Outputs":{"DP-2":{"name":"DP-2","logical":{"x":2560,"y":0,"width":2560,"height":1440,"scale":1.0}}}}}"#
+            }
+            "\"RoadbedWindowRects\"" => {
+                r#"{"Ok":{"RoadbedWindowRects":[{"window_id":43,"app_id":"Slack","title":"Chat","output":"DP-2","x":2800.0,"y":150.0,"width":800.0,"height":600.0,"floating":true,"redaction":"none"}]}}"#
+            }
+            _ => r#"{"Err":"unexpected"}"#,
+        });
+        let rb_wins = windows_at(&sock_rb, Compositor::Roadbed).unwrap();
+        let slack = rb_wins.iter().find(|w| w.id == "43").unwrap();
+        assert!(slack.has_geometry);
+        assert_eq!(
+            (slack.x, slack.y, slack.width, slack.height),
+            (2800.0, 150.0, 800.0, 600.0)
+        );
+        let rb_reqs = hr.join().unwrap();
+        assert!(rb_reqs.contains(&"\"RoadbedWindowRects\"".to_owned()));
+
+        // Roadbed degrades gracefully when RoadbedWindowRects errors.
+        let (_df, sock_fb, hf) = serve("wm-rb-wins-err", 3, |req| match req {
+            "\"Windows\"" => {
+                r#"{"Ok":{"Windows":[{"id":43,"title":"Chat","app_id":"Slack","pid":301,"workspace_id":10,"is_focused":false,"is_floating":true,"is_urgent":false}]}}"#
+            }
+            "\"Workspaces\"" => {
+                r#"{"Ok":{"Workspaces":[{"id":10,"idx":1,"name":"code","output":"DP-2","is_active":true,"is_focused":true,"is_urgent":false}]}}"#
+            }
+            "\"RoadbedWindowRects\"" => r#"{"Err":"not supported"}"#,
+            _ => r#"{"Err":"unexpected"}"#,
+        });
+        let fb_wins = windows_at(&sock_fb, Compositor::Roadbed).unwrap();
+        assert_eq!(fb_wins.len(), 1);
+        assert!(!fb_wins[0].has_geometry);
+        assert_eq!(hf.join().unwrap().len(), 3);
+
+        // Stock Niri must never ask for RoadbedWindowRects.
+        let (_dn, sock_n, hn) = serve("wm-niri-wins", 3, |req| match req {
+            "\"Windows\"" => {
+                r#"{"Ok":{"Windows":[{"id":42,"title":"main.rs","app_id":"kitty","pid":300,"workspace_id":10,"is_focused":true,"is_floating":false,"is_urgent":false,"layout":{"tile_pos_in_workspace_view":[0.0,36.0],"window_offset_in_tile":[0.0,4.0],"window_size":[960.0,1000.0]}}]}}"#
+            }
+            "\"Workspaces\"" => {
+                r#"{"Ok":{"Workspaces":[{"id":10,"idx":1,"name":"code","output":"DP-1","is_active":true,"is_focused":true,"is_urgent":false}]}}"#
+            }
+            "\"Outputs\"" => {
+                r#"{"Ok":{"Outputs":{"DP-1":{"name":"DP-1","logical":{"x":100,"y":0,"width":1920,"height":1080,"scale":1.0}}}}}"#
+            }
+            _ => r#"{"Err":"unexpected"}"#,
+        });
+        let n_wins = windows_at(&sock_n, Compositor::Niri).unwrap();
+        assert_eq!(n_wins.len(), 1);
+        assert!(n_wins[0].has_geometry);
+        assert!(
+            !hn.join()
+                .unwrap()
+                .contains(&"\"RoadbedWindowRects\"".to_owned())
+        );
+
+        // Roadbed session_locked and honors_activation: true, false, and Err->Unsupported.
+        let (_ds, sock_st, hs) = serve("wm-rb-status", 4, |req| match req {
+            "\"RoadbedInfo\"" => {
+                static CALL: std::sync::atomic::AtomicUsize =
+                    std::sync::atomic::AtomicUsize::new(0);
+                match CALL.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                    0 | 1 => {
+                        r#"{"Ok":{"RoadbedInfo":{"version":"0.2.0","base_niri":"26.12","shell_socket":null,"siding_workspace":"siding","active_profile":"desk","active_drawer":null,"trust_active":false,"blocked_focus_steals":0,"locked":true,"honors_activation":false,"cursor_x":0.0,"cursor_y":0.0}}}"#
+                    }
+                    _ => r#"{"Err":"unknown variant"}"#,
+                }
+            }
+            _ => r#"{"Err":"unexpected"}"#,
+        });
+        assert!(session_locked_at(Compositor::Roadbed, &sock_st).unwrap());
+        assert!(!honors_activation_at(Compositor::Roadbed, &sock_st).unwrap());
+        assert!(
+            session_locked_at(Compositor::Roadbed, &sock_st)
+                .unwrap_err()
+                .is_unsupported()
+        );
+        assert!(
+            honors_activation_at(Compositor::Roadbed, &sock_st)
+                .unwrap_err()
+                .is_unsupported()
+        );
+        hs.join().unwrap();
+        assert!(
+            session_locked_at(Compositor::Niri, &sock_st)
+                .unwrap_err()
+                .is_unsupported()
+        );
+        assert!(
+            honors_activation_at(Compositor::Niri, &sock_st)
+                .unwrap_err()
+                .is_unsupported()
+        );
     }
 }
