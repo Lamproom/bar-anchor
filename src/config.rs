@@ -14,6 +14,8 @@ use std::time::Duration;
 /// [`Scale`] when [`Config::auto_width`] is enabled. Wider boards (Concourse,
 /// Timetable) keep their own sizing.
 pub const AUTO_WIDTH_MAX: f64 = 700.0;
+pub const MAX_SCRIM_DARKNESS: f64 = 0.80;
+pub const DEFAULT_SCRIM_BLUR: f64 = 0.50;
 
 const MIN_SCALE: f64 = 0.8;
 const MAX_SCALE: f64 = 1.6;
@@ -217,6 +219,10 @@ pub struct Config {
     pub scale: Scale,
     pub auto_width: bool,
     pub scrim: ScrimMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrim_darkness: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scrim_blur: Option<f64>,
     pub panel_alpha: f64,
     /// Idle exit timeout in seconds for hidden drawers.
     /// `None` uses the app's default, `Some(0)` disables idle exit, and
@@ -231,6 +237,8 @@ impl Default for Config {
             scale: Scale::Default,
             auto_width: true,
             scrim: ScrimMode::Strong,
+            scrim_darkness: None,
+            scrim_blur: None,
             panel_alpha: 1.0,
             idle_exit_secs: None,
         }
@@ -336,6 +344,41 @@ impl Config {
             self.panel_alpha.clamp(MIN_ALPHA, 1.0)
         } else {
             1.0
+        }
+    }
+
+    pub fn scrim_enabled(&self) -> bool {
+        self.scrim != ScrimMode::Off
+    }
+
+    pub fn effective_scrim_darkness(&self, light: bool) -> f64 {
+        if let Some(v) = self.scrim_darkness
+            && v.is_finite()
+        {
+            return v.clamp(0.0, MAX_SCRIM_DARKNESS);
+        }
+        match (self.scrim, light) {
+            (ScrimMode::Subtle, true) => 0.14,
+            (ScrimMode::Subtle, false) => 0.26,
+            (ScrimMode::Strong | ScrimMode::Off, true) => 0.28,
+            (ScrimMode::Strong | ScrimMode::Off, false) => 0.48,
+        }
+    }
+
+    pub fn effective_scrim_blur(&self) -> f64 {
+        if let Some(v) = self.scrim_blur
+            && v.is_finite()
+        {
+            return v.clamp(0.0, 1.0);
+        }
+        DEFAULT_SCRIM_BLUR
+    }
+
+    pub fn active_scrim_blur(&self) -> f64 {
+        if self.scrim_enabled() {
+            self.effective_scrim_blur()
+        } else {
+            0.0
         }
     }
 
@@ -555,6 +598,8 @@ mod tests {
             scale: Scale::Comfort,
             auto_width: true,
             scrim: ScrimMode::Subtle,
+            scrim_darkness: Some(0.35),
+            scrim_blur: Some(0.65),
             panel_alpha: 0.94,
             idle_exit_secs: Some(300),
         };
@@ -563,6 +608,45 @@ mod tests {
         assert_eq!(loaded, cfg);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scrim_sliders_round_trip_clamp_and_preserve_defaults() {
+        let base = Config::default();
+        assert!(base.scrim_enabled());
+        assert_eq!(base.effective_scrim_darkness(false), 0.48);
+        assert_eq!(base.effective_scrim_darkness(true), 0.28);
+        assert_eq!(base.effective_scrim_blur(), DEFAULT_SCRIM_BLUR);
+        assert_eq!(base.active_scrim_blur(), DEFAULT_SCRIM_BLUR);
+
+        let subtle = Config {
+            scrim: ScrimMode::Subtle,
+            ..Config::default()
+        };
+        assert_eq!(subtle.effective_scrim_darkness(false), 0.26);
+        assert_eq!(subtle.effective_scrim_darkness(true), 0.14);
+
+        let off = Config {
+            scrim: ScrimMode::Off,
+            scrim_darkness: Some(0.33),
+            scrim_blur: Some(0.75),
+            ..Config::default()
+        };
+        assert!(!off.scrim_enabled());
+        assert_eq!(off.effective_scrim_darkness(false), 0.33);
+        assert_eq!(off.effective_scrim_blur(), 0.75);
+        assert_eq!(off.active_scrim_blur(), 0.0);
+
+        let clamped = Config::parse("scrim_darkness = 1.5\nscrim_blur = -0.2\n").unwrap();
+        assert_eq!(clamped.effective_scrim_darkness(false), MAX_SCRIM_DARKNESS);
+        assert_eq!(clamped.effective_scrim_blur(), 0.0);
+
+        let omitted = Config::parse("scrim = \"strong\"\n").unwrap();
+        assert_eq!(omitted.scrim_darkness, None);
+        assert_eq!(omitted.scrim_blur, None);
+        let serialized = toml::to_string_pretty(&omitted).unwrap();
+        assert!(!serialized.contains("scrim_darkness"));
+        assert!(!serialized.contains("scrim_blur"));
     }
 
     #[test]
