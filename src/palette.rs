@@ -508,18 +508,18 @@ impl Palette {
     /// Subtle backdrop scrim behind an anchored drawer.
     pub fn scrim_subtle_rgba(&self) -> &'static str {
         if self.id.is_light() {
-            "rgba(27, 24, 20, 0.14)"
+            "rgba(27, 24, 20, 0.08)"
         } else {
-            "rgba(10, 12, 16, 0.26)"
+            "rgba(10, 12, 16, 0.12)"
         }
     }
 
     /// Strong backdrop scrim behind an open drawer.
     pub fn scrim_strong_rgba(&self) -> &'static str {
         if self.id.is_light() {
-            "rgba(27, 24, 20, 0.28)"
+            "rgba(27, 24, 20, 0.14)"
         } else {
-            "rgba(10, 12, 16, 0.48)"
+            "rgba(10, 12, 16, 0.2)"
         }
     }
 
@@ -1111,8 +1111,8 @@ mod tests {
         assert_eq!(json_val["light"], false);
         assert!(json_val["colors"]["rail"].is_string());
         assert!(json_val["colors"]["burn"].is_string());
-        assert_eq!(json_val["colors"]["scrim_subtle"], "rgba(10, 12, 16, 0.26)");
-        assert_eq!(json_val["colors"]["scrim_strong"], "rgba(10, 12, 16, 0.48)");
+        assert_eq!(json_val["colors"]["scrim_subtle"], "rgba(10, 12, 16, 0.12)");
+        assert_eq!(json_val["colors"]["scrim_strong"], "rgba(10, 12, 16, 0.2)");
         assert!(json_val["drawer"]["scale"].is_string());
         assert!(json_val["drawer"]["scrim"].is_string());
         assert!(json_val["drawer"]["auto_width"].is_boolean());
@@ -1137,12 +1137,12 @@ mod tests {
         assert_eq!(custom_json["drawer"]["scale_factor"], 1.15);
         assert_eq!(custom_json["drawer"]["scrim"], "subtle");
         assert_eq!(custom_json["drawer"]["scrim_enabled"], true);
-        assert_eq!(custom_json["drawer"]["scrim_darkness"], 0.14);
-        assert_eq!(custom_json["drawer"]["scrim_blur"], 0.5);
+        assert_eq!(custom_json["drawer"]["scrim_darkness"], 0.08);
+        assert_eq!(custom_json["drawer"]["scrim_blur"], 0.08);
         assert_eq!(custom_json["drawer"]["panel_alpha"], 0.96);
         assert_eq!(
             custom_json["colors"]["scrim_strong"],
-            "rgba(27, 24, 20, 0.28)"
+            "rgba(27, 24, 20, 0.14)"
         );
 
         let slider_cfg = crate::config::Config {
@@ -1181,10 +1181,10 @@ mod tests {
         write_theme_to_with(&dir, ThemeId::Paper, &crate::config::Config::default()).unwrap();
         let paper_css = std::fs::read_to_string(dir.join("palette.css")).unwrap();
         assert!(paper_css.contains(".panel { box-shadow:"));
-        assert!(paper_css.contains("window.drawer.scrim { background: rgba(27, 24, 20, 0.14); }"));
+        assert!(paper_css.contains("window.drawer.scrim { background: rgba(27, 24, 20, 0.08); }"));
         assert!(
             paper_css.contains(
-                "window.drawer.scrim.scrim-strong { background: rgba(27, 24, 20, 0.28); }"
+                "window.drawer.scrim.scrim-strong { background: rgba(27, 24, 20, 0.14); }"
             )
         );
         let _ = std::fs::remove_dir_all(&dir);

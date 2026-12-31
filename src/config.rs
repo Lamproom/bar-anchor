@@ -15,7 +15,7 @@ use std::time::Duration;
 /// Timetable) keep their own sizing.
 pub const AUTO_WIDTH_MAX: f64 = 700.0;
 pub const MAX_SCRIM_DARKNESS: f64 = 0.80;
-pub const DEFAULT_SCRIM_BLUR: f64 = 0.50;
+pub const DEFAULT_SCRIM_BLUR: f64 = 0.08;
 
 const MIN_SCALE: f64 = 0.8;
 const MAX_SCALE: f64 = 1.6;
@@ -363,10 +363,10 @@ impl Config {
             return v.clamp(0.0, MAX_SCRIM_DARKNESS);
         }
         match (self.scrim, light) {
-            (ScrimMode::Subtle, true) => 0.14,
-            (ScrimMode::Subtle, false) => 0.26,
-            (ScrimMode::Strong | ScrimMode::Off, true) => 0.28,
-            (ScrimMode::Strong | ScrimMode::Off, false) => 0.48,
+            (ScrimMode::Subtle, true) => 0.08,
+            (ScrimMode::Subtle, false) => 0.12,
+            (ScrimMode::Strong | ScrimMode::Off, true) => 0.14,
+            (ScrimMode::Strong | ScrimMode::Off, false) => 0.20,
         }
     }
 
@@ -619,8 +619,8 @@ mod tests {
     fn scrim_sliders_round_trip_clamp_and_preserve_defaults() {
         let base = Config::default();
         assert!(base.scrim_enabled());
-        assert_eq!(base.effective_scrim_darkness(false), 0.48);
-        assert_eq!(base.effective_scrim_darkness(true), 0.28);
+        assert_eq!(base.effective_scrim_darkness(false), 0.20);
+        assert_eq!(base.effective_scrim_darkness(true), 0.14);
         assert_eq!(base.effective_scrim_blur(), DEFAULT_SCRIM_BLUR);
         assert_eq!(base.active_scrim_blur(), DEFAULT_SCRIM_BLUR);
 
@@ -628,8 +628,8 @@ mod tests {
             scrim: ScrimMode::Subtle,
             ..Config::default()
         };
-        assert_eq!(subtle.effective_scrim_darkness(false), 0.26);
-        assert_eq!(subtle.effective_scrim_darkness(true), 0.14);
+        assert_eq!(subtle.effective_scrim_darkness(false), 0.12);
+        assert_eq!(subtle.effective_scrim_darkness(true), 0.08);
 
         let off = Config {
             scrim: ScrimMode::Off,

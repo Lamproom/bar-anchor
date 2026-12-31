@@ -11,8 +11,8 @@ window.drawer {
   font-size: 13px;
   transition: background-color 140ms ease;
 }
-window.drawer.scrim { background: rgba(10, 12, 16, 0.26); }
-window.drawer.scrim.scrim-strong { background: rgba(10, 12, 16, 0.48); }
+window.drawer.scrim { background: rgba(10, 12, 16, 0.12); }
+window.drawer.scrim.scrim-strong { background: rgba(10, 12, 16, 0.2); }
 /* Every child on the drawer's font, whatever the GTK theme says. */
 window.drawer * { font-family: inherit; }
 window.drawer list, window.drawer row { color: @ba_fg; }
