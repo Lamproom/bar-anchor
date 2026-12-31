@@ -147,7 +147,6 @@ fn read_bar_at(path: &Path, now_ms: u64, ttl_ms: u64) -> Option<String> {
 /// Whether a layer surface namespace belongs to the bar. When looking for the
 /// default `waybar` bar, Gantry's `gantry` surface also matches so drawers
 /// built before switching continue recognizing the bar without changes.
-#[cfg(any(test, all(target_os = "linux", feature = "gtk")))]
 pub(crate) fn matches_bar_namespace(candidate: &str, configured: &str) -> bool {
     candidate == configured || (configured == "waybar" && candidate == GANTRY_BAR)
 }

@@ -11,7 +11,7 @@ use anyhow::{Result, anyhow};
 use serde::Deserialize;
 #[cfg(unix)]
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn socket() -> Option<PathBuf> {
     let p = PathBuf::from(std::env::var_os("NIRI_SOCKET")?);
@@ -173,11 +173,22 @@ pub fn compute_anchor(focused_json: &str, hint: BarHint, center: bool) -> Result
     })
 }
 
+/// Asks niri at `path` for the current anchor.
+#[cfg(unix)]
+pub fn anchor_at(path: &Path, hint: BarHint, center: bool) -> Option<Anchor> {
+    let focused = query_at(path, "FocusedOutput").ok()?;
+    compute_anchor(&focused, hint, center).ok()
+}
+
+/// Asks niri at `path` for the current anchor.
+#[cfg(not(unix))]
+pub fn anchor_at(_path: &Path, _hint: BarHint, _center: bool) -> Option<Anchor> {
+    None
+}
+
 /// Asks niri for the current anchor. `None` outside niri.
 pub fn anchor(hint: BarHint, center: bool) -> Option<Anchor> {
-    socket()?;
-    let focused = query("FocusedOutput").ok()?;
-    compute_anchor(&focused, hint, center).ok()
+    anchor_at(&socket()?, hint, center)
 }
 
 #[cfg(test)]

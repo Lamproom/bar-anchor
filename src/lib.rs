@@ -271,7 +271,9 @@ pub fn anchor(bar_namespace: &str, hint: BarHint, center: bool) -> Option<Anchor
         .filter(|c| !(here && c.elsewhere))
         .find_map(|c| match c.name {
             HYPRLAND => hypr::anchor_at(&c.socket, bar_namespace, center),
-            ROADBED | NIRI => niri::anchor(hint, center),
+            ROADBED => roadbed::anchor_at(&c.socket, bar_namespace, hint, center)
+                .or_else(|| niri::anchor_at(&c.socket, hint, center)),
+            NIRI => niri::anchor_at(&c.socket, hint, center),
             _ => sway::anchor(hint, center),
         })
 }
