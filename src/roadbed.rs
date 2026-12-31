@@ -85,7 +85,7 @@ fn parse_ok_field<T: serde::de::DeserializeOwned>(raw: &str, key: &str, label: &
     Ok(serde_json::from_value(field.clone())?)
 }
 
-#[cfg(any(unix, test))]
+#[cfg(unix)]
 fn parse_ok_handled(raw: &str, label: &str) -> Result<()> {
     let v: serde_json::Value = serde_json::from_str(raw)?;
     if let Some(err) = v.get("Err") {
@@ -540,6 +540,7 @@ mod tests {
 
     const OUTPUTS_DUAL: &str = r#"{"Ok":{"Outputs":{"DP-3":{"name":"DP-3","logical":{"x":0,"y":0,"width":2560,"height":1440,"scale":1.0}},"DP-2":{"name":"DP-2","logical":{"x":2560,"y":0,"width":2560,"height":1440,"scale":1.0}}}}}"#;
 
+    #[cfg(unix)]
     const FOCUSED_DP3: &str =
         r#"{"Ok":{"FocusedOutput":{"name":"DP-3","logical":{"width":2560,"height":1440}}}}"#;
 
@@ -564,20 +565,17 @@ mod tests {
         namespace: &str,
         output: &str,
         level: &str,
-        x: f64,
-        y: f64,
-        width: f64,
-        height: f64,
+        rect: [f64; 4],
         pid: Option<i32>,
     ) -> RoadbedLayerSurface {
         RoadbedLayerSurface {
             namespace: namespace.into(),
             output: output.into(),
             layer: level.into(),
-            x,
-            y,
-            width,
-            height,
+            x: rect[0],
+            y: rect[1],
+            width: rect[2],
+            height: rect[3],
             pid,
         }
     }
@@ -606,10 +604,7 @@ mod tests {
                 "gantry",
                 "DP-2",
                 name,
-                2560.0,
-                1400.0,
-                2560.0,
-                40.0,
+                [2560.0, 1400.0, 2560.0, 40.0],
                 Some(77),
             );
             let (lvl, hl) = s.to_hypr_layer();
@@ -623,18 +618,15 @@ mod tests {
     #[test]
     fn compute_anchor_uses_cursor_and_matching_bar_layer() {
         let layers = vec![
-            layer("gantry", "DP-3", "top", 0.0, 0.0, 2560.0, 32.0, Some(10)),
+            layer("gantry", "DP-3", "top", [0.0, 0.0, 2560.0, 32.0], Some(10)),
             layer(
                 "gantry",
                 "DP-2",
                 "top",
-                2560.0,
-                1400.0,
-                2560.0,
-                40.0,
+                [2560.0, 1400.0, 2560.0, 40.0],
                 Some(10),
             ),
-            layer("dock", "DP-2", "top", 2560.0, 0.0, 60.0, 1440.0, Some(11)),
+            layer("dock", "DP-2", "top", [2560.0, 0.0, 60.0, 1440.0], Some(11)),
         ];
         // "waybar" matches Gantry's surface on the output under the cursor.
         let a = compute_anchor(
@@ -669,8 +661,14 @@ mod tests {
 
         // Left and right bars.
         let side = vec![
-            layer("waybar", "DP-3", "top", 0.0, 0.0, 44.0, 1440.0, Some(1)),
-            layer("waybar", "DP-2", "top", 5080.0, 0.0, 40.0, 1440.0, Some(1)),
+            layer("waybar", "DP-3", "top", [0.0, 0.0, 44.0, 1440.0], Some(1)),
+            layer(
+                "waybar",
+                "DP-2",
+                "top",
+                [5080.0, 0.0, 40.0, 1440.0],
+                Some(1),
+            ),
         ];
         let left = compute_anchor(
             &sample_info_v2(20.0, 700.0),
@@ -697,8 +695,14 @@ mod tests {
 
         // Multiple bars on the same output pick the closest to the cursor.
         let two = vec![
-            layer("waybar", "DP-3", "top", 0.0, 0.0, 2560.0, 28.0, Some(1)),
-            layer("waybar", "DP-3", "top", 0.0, 1404.0, 2560.0, 36.0, Some(1)),
+            layer("waybar", "DP-3", "top", [0.0, 0.0, 2560.0, 28.0], Some(1)),
+            layer(
+                "waybar",
+                "DP-3",
+                "top",
+                [0.0, 1404.0, 2560.0, 36.0],
+                Some(1),
+            ),
         ];
         assert_eq!(
             compute_anchor(
