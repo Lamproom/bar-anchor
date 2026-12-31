@@ -165,6 +165,12 @@ pub(crate) fn expects_hyprland() -> bool {
     candidates().first().is_some_and(|c| c.name == HYPRLAND)
 }
 
+/// Whether this session looks like Roadbed's, without asking it.
+#[cfg(all(target_os = "linux", feature = "gtk"))]
+pub(crate) fn expects_roadbed() -> bool {
+    candidates().first().is_some_and(|c| c.name == ROADBED)
+}
+
 const HYPRLAND: &str = "Hyprland";
 const ROADBED: &str = "roadbed";
 const NIRI: &str = "niri";

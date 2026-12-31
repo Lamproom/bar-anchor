@@ -129,22 +129,33 @@ impl Outside {
         self.bar_press.set(None);
         let opening = self.opening.get() + 1;
         self.opening.set(opening);
-        self.window.set_keyboard_mode(if crate::expects_hyprland() {
-            KeyboardMode::Exclusive
-        } else {
-            KeyboardMode::OnDemand
-        });
+        self.window
+            .set_keyboard_mode(if crate::expects_hyprland() || crate::expects_roadbed() {
+                KeyboardMode::Exclusive
+            } else {
+                KeyboardMode::OnDemand
+            });
         self.apply_region();
 
         let (tx, rx) = async_channel::unbounded::<Msg>();
         *self.feed.borrow_mut() = Some(rx.clone());
         let (name, busy) = (self.name.clone(), Busy::new());
         std::thread::spawn(move || {
+            let is_roadbed = crate::active_candidate().is_some_and(|c| c.name == crate::ROADBED);
             let on_event = {
                 let tx = tx.clone();
                 move |e| {
                     let _ = tx.send_blocking(match e {
-                        Event::Press(p) => Msg::Press(p, hypr::layers().ok()),
+                        Event::Press(p) => {
+                            let layers = if is_roadbed {
+                                crate::roadbed::layers()
+                                    .ok()
+                                    .map(|ls| roadbed_layers_to_hypr(&ls))
+                            } else {
+                                hypr::layers().ok()
+                            };
+                            Msg::Press(p, layers)
+                        }
                         Event::Lost => Msg::Lost,
                     });
                 }
@@ -376,6 +387,15 @@ impl Seen<'_> {
     }
 }
 
+fn roadbed_layers_to_hypr(
+    surfaces: &[crate::roadbed::RoadbedLayerSurface],
+) -> Vec<(String, hypr::Layer)> {
+    surfaces
+        .iter()
+        .map(crate::roadbed::RoadbedLayerSurface::to_hypr_layer)
+        .collect()
+}
+
 /// A touch screen is attached. Hyprland reports mouse presses only, so there
 /// the window keeps the monitor: a tap outside closes the drawer, and is
 /// spent.
@@ -518,5 +538,81 @@ mod tests {
         s.remove(0);
         s[3].1.pid = Some(99);
         assert_eq!(at(&s, false, 1200.0, 200.0), Verdict::Inside);
+    }
+
+    #[test]
+    fn roadbed_layers_drive_verdicts_across_dual_pbp_outputs() {
+        use crate::roadbed::RoadbedLayerSurface;
+        let rb = vec![
+            RoadbedLayerSurface {
+                namespace: "wallpaper".into(),
+                output: "DP-3".into(),
+                layer: "background".into(),
+                x: 0.0,
+                y: 0.0,
+                width: 2560.0,
+                height: 1440.0,
+                pid: Some(1),
+            },
+            RoadbedLayerSurface {
+                namespace: "gantry".into(),
+                output: "DP-3".into(),
+                layer: "bottom".into(),
+                x: 0.0,
+                y: 1400.0,
+                width: 2560.0,
+                height: 40.0,
+                pid: Some(2),
+            },
+            RoadbedLayerSurface {
+                namespace: "gantry".into(),
+                output: "DP-2".into(),
+                layer: "top".into(),
+                x: 2560.0,
+                y: 1400.0,
+                width: 2560.0,
+                height: 40.0,
+                pid: Some(2),
+            },
+            RoadbedLayerSurface {
+                namespace: "drawer".into(),
+                output: "DP-2".into(),
+                layer: "overlay".into(),
+                x: 2560.0,
+                y: 0.0,
+                width: 2560.0,
+                height: 1400.0,
+                pid: Some(7),
+            },
+            RoadbedLayerSurface {
+                namespace: "notifications".into(),
+                output: "DP-3".into(),
+                layer: "overlay".into(),
+                x: 2100.0,
+                y: 20.0,
+                width: 300.0,
+                height: 80.0,
+                pid: Some(3),
+            },
+        ];
+        let layers = roadbed_layers_to_hypr(&rb);
+        assert_eq!(layers[0].0, "0");
+        assert_eq!(layers[1].0, "1");
+        assert_eq!(layers[2].0, "2");
+        assert_eq!(layers[3].0, "3");
+        assert_eq!(layers[4].0, "3");
+
+        // Drawer panel at (100,100) inside DP-2 => global (2660..2860, 100..400).
+        assert_eq!(at(&layers, false, 2760.0, 200.0), Verdict::Inside);
+        assert_eq!(at(&layers, false, 3500.0, 500.0), OUT);
+        assert_eq!(at(&layers, false, 3000.0, 1420.0), BAR);
+        assert_eq!(at(&layers, false, 1200.0, 1420.0), BAR);
+        assert_eq!(at(&layers, false, 1200.0, 500.0), OUT);
+        assert_eq!(at(&layers, false, 2200.0, 50.0), OUT);
+
+        let mut no_bar = layers.clone();
+        no_bar.retain(|(_, l)| l.namespace != "gantry");
+        assert_eq!(at(&no_bar, false, 2200.0, 50.0), BAR);
+        assert_eq!(at(&no_bar, false, 1200.0, 500.0), OUT);
     }
 }

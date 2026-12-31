@@ -152,6 +152,8 @@ fn finds_its_way_by_the_environment() {
     for k in [
         "SWAYSOCK",
         "NIRI_SOCKET",
+        "ROADBED_SOCKET",
+        "ROADBED_CONFIG",
         "HYPRLAND_INSTANCE_SIGNATURE",
         "BAR_ANCHOR_RUNTIME_DIR",
     ] {
@@ -193,6 +195,7 @@ fn finds_its_way_by_the_environment() {
         bar_anchor::compositor_kind(),
         Some(bar_anchor::Compositor::Sway)
     );
+    assert_eq!(bar_anchor::niri_like_socket(), None);
     assert_eq!(bar_anchor::monitors().unwrap().len(), 2);
     assert_eq!(bar_anchor::workspaces().unwrap().len(), 2);
     assert_eq!(bar_anchor::active_workspace().unwrap().unwrap().id, 1);
@@ -266,6 +269,7 @@ fn finds_its_way_by_the_environment() {
         bar_anchor::compositor_kind(),
         Some(bar_anchor::Compositor::Hyprland)
     );
+    assert_eq!(bar_anchor::niri_like_socket(), None);
     assert_eq!(bar_anchor::monitors().unwrap().len(), 2);
     assert_eq!(bar_anchor::workspaces().unwrap().len(), 2);
     assert_eq!(bar_anchor::active_workspace().unwrap().unwrap().id, 2);
@@ -340,6 +344,10 @@ fn finds_its_way_by_the_environment() {
     set("NIRI_SOCKET", &niri_sock);
     unset("HYPRLAND_INSTANCE_SIGNATURE");
     assert_eq!(bar_anchor::compositor(), Some("niri"));
+    assert_eq!(
+        bar_anchor::niri_like_socket().as_deref(),
+        Some(niri_sock.as_path())
+    );
     assert_eq!(bar_anchor::monitors().unwrap().len(), 1);
     assert_eq!(bar_anchor::workspaces().unwrap().len(), 2);
     assert_eq!(bar_anchor::active_workspace().unwrap().unwrap().id, 1);
@@ -497,6 +505,101 @@ fn finds_its_way_by_the_environment() {
         );
     }
     unset("NIRI_SOCKET");
+
+    // Roadbed v0.2.0: exact cursor+layer anchoring, window rects, lock/activation,
+    // niri_like_socket, and EventStream pointer press watching.
+    let rb_sock = dir.join("roadbed.wayland-1.5151.sock");
+    {
+        let l = UnixListener::bind(&rb_sock).unwrap();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let mut buf = [0; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
+                let line = String::from_utf8_lossy(&buf[..n]).trim().to_owned();
+                if line == "\"EventStream\"" {
+                    std::thread::spawn(move || {
+                        let _ = s.write_all(
+                            b"{\"Ok\":\"Handled\"}\n{\"RoadbedPointerPress\":{\"x\":3100.0,\"y\":1418.0,\"button\":272}}\n",
+                        );
+                        let mut hold = [0u8; 1];
+                        let _ = s.read(&mut hold);
+                    });
+                    continue;
+                }
+                let raw = match line.as_str() {
+                    "\"RoadbedInfo\"" => {
+                        r#"{"Ok":{"RoadbedInfo":{"version":"0.2.0","base_niri":"26.12","shell_socket":null,"siding_workspace":"siding","active_profile":"desk","active_drawer":null,"trust_active":false,"blocked_focus_steals":1,"locked":true,"honors_activation":false,"cursor_x":3100.0,"cursor_y":1418.0}}}"#
+                    }
+                    "\"RoadbedLayers\"" => {
+                        r#"{"Ok":{"RoadbedLayers":[{"namespace":"gantry","output":"DP-2","layer":"top","x":2560.0,"y":1400.0,"width":2560.0,"height":40.0,"pid":10}]}}"#
+                    }
+                    "\"Outputs\"" => {
+                        r#"{"Ok":{"Outputs":{"DP-3":{"name":"DP-3","logical":{"x":0,"y":0,"width":2560,"height":1440,"scale":1.0}},"DP-2":{"name":"DP-2","logical":{"x":2560,"y":0,"width":2560,"height":1440,"scale":1.0}}}}}"#
+                    }
+                    "\"Workspaces\"" => {
+                        r#"{"Ok":{"Workspaces":[{"id":10,"idx":1,"name":"code","output":"DP-2","is_active":true,"is_focused":true,"is_urgent":false}]}}"#
+                    }
+                    "\"Windows\"" => {
+                        r#"{"Ok":{"Windows":[{"id":43,"title":"Chat","app_id":"Slack","pid":301,"workspace_id":10,"is_focused":false,"is_floating":true,"is_urgent":false}]}}"#
+                    }
+                    "\"RoadbedWindowRects\"" => {
+                        r#"{"Ok":{"RoadbedWindowRects":[{"window_id":43,"app_id":"Slack","title":"Chat","output":"DP-2","x":2800.0,"y":120.0,"width":900.0,"height":700.0,"floating":true,"redaction":"none"}]}}"#
+                    }
+                    _ => r#"{"Ok":"Handled"}"#,
+                };
+                let _ = s.write_all(raw.as_bytes());
+                let _ = s.write_all(b"\n");
+            }
+        });
+    }
+    set("ROADBED_SOCKET", &rb_sock);
+    assert_eq!(bar_anchor::compositor(), Some("roadbed"));
+    assert_eq!(
+        bar_anchor::compositor_kind(),
+        Some(bar_anchor::Compositor::Roadbed)
+    );
+    assert_eq!(
+        bar_anchor::niri_like_socket().as_deref(),
+        Some(rb_sock.as_path())
+    );
+    let rb_anchor = bar_anchor::anchor("waybar", BarHint::default(), false).unwrap();
+    assert_eq!(rb_anchor.monitor.as_deref(), Some("DP-2"));
+    assert_eq!(rb_anchor.edge, Edge::Bottom);
+    assert_eq!((rb_anchor.x, rb_anchor.y), (540.0, 1418.0));
+    assert_eq!(rb_anchor.reserved, [0.0, 0.0, 0.0, 40.0]);
+    let rb_wins = bar_anchor::windows().unwrap();
+    assert_eq!(rb_wins.len(), 1);
+    assert!(rb_wins[0].has_geometry);
+    assert_eq!(
+        (
+            rb_wins[0].x,
+            rb_wins[0].y,
+            rb_wins[0].width,
+            rb_wins[0].height
+        ),
+        (2800.0, 120.0, 900.0, 700.0)
+    );
+    assert!(bar_anchor::session_locked().unwrap());
+    assert!(!bar_anchor::honors_activation().unwrap());
+    let (ptx, prx) = mpsc::channel();
+    let rb_presses = bar_anchor::press::watch("drawer", move |p| {
+        let _ = ptx.send(p);
+    })
+    .unwrap();
+    assert_eq!(
+        prx.recv_timeout(WAIT),
+        Ok(bar_anchor::press::Press {
+            x: 3100.0,
+            y: 1418.0
+        })
+    );
+    rb_presses.close();
+    unset("ROADBED_SOCKET");
+
     set("HYPRLAND_INSTANCE_SIGNATURE", "live");
 
     let usual = dir.join("bar-anchor/drawers");

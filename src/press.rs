@@ -2,10 +2,12 @@
 //!
 //! A drawer that closes on an outside click used to cover the whole monitor
 //! to see that click, so the click never reached what was under it, and a
-//! click on another monitor was never seen at all. Hyprland can report a
-//! press and still deliver it: while a drawer is open, [`watch`] binds the
-//! mouse buttons to a non-consuming event and listens for it on the event
-//! socket. The binds go when the [`Presses`] is dropped.
+//! click on another monitor was never seen at all. Hyprland and Roadbed can
+//! report a press and still deliver it: on Hyprland, while a drawer is open,
+//! [`watch`] binds the mouse buttons to a non-consuming event and listens for
+//! it on the event socket (removed when [`Presses`] is dropped). On Roadbed,
+//! [`watch`] subscribes to `EventStream` and reads `RoadbedPointerPress`
+//! events directly with no binds.
 //!
 //! sway and niri have no such event, so [`watch`] returns `None` there and
 //! the drawer keeps its monitor-wide surface.
@@ -34,17 +36,29 @@ pub(crate) enum Event {
     Lost,
 }
 
-/// Watching for presses. Dropping it removes the binds.
+/// Watching for presses. Dropping it stops the stream and removes any Hyprland binds.
 #[derive(Debug)]
 pub struct Presses {
-    binds: Arc<Binds>,
+    inner: Inner,
     events: UnixStream,
 }
 
+#[derive(Debug)]
+enum Inner {
+    Hyprland(Arc<Binds>),
+    Roadbed(Arc<RoadbedWatch>),
+}
+
+#[derive(Debug)]
+struct RoadbedWatch {
+    closed: AtomicBool,
+    lost: AtomicBool,
+}
+
 impl Presses {
-    /// Removes the binds and waits until Hyprland has, at most 800 ms. For a
-    /// process about to exit: dropping does it on a thread, which the exit
-    /// would stop, leaving the binds in Hyprland.
+    /// Stops watching and waits until Hyprland has removed any binds, at most
+    /// 800 ms. For a process about to exit: dropping Hyprland binds does it on
+    /// a thread, which the exit would stop, leaving the binds in Hyprland.
     pub fn close(self) {
         drop(self);
         settle(ipc::TIMEOUT);
@@ -53,20 +67,31 @@ impl Presses {
     /// Whether the reports have stopped on their own.
     #[cfg_attr(not(feature = "gtk"), allow(dead_code))]
     pub(crate) fn lost(&self) -> bool {
-        self.binds.lost.load(Ordering::SeqCst)
+        match &self.inner {
+            Inner::Hyprland(binds) => binds.lost.load(Ordering::SeqCst),
+            Inner::Roadbed(watch) => watch.lost.load(Ordering::SeqCst),
+        }
     }
 }
 
 impl Drop for Presses {
     fn drop(&mut self) {
-        self.binds.closed.store(true, Ordering::SeqCst);
-        let _ = self.events.shutdown(std::net::Shutdown::Both);
-        let (binds, busy) = (self.binds.clone(), Busy::new());
-        // The compositor may be busy; closing must not wait for it.
-        std::thread::spawn(move || {
-            binds.remove();
-            drop(busy);
-        });
+        match &self.inner {
+            Inner::Hyprland(binds) => {
+                binds.closed.store(true, Ordering::SeqCst);
+                let _ = self.events.shutdown(std::net::Shutdown::Both);
+                let (binds, busy) = (binds.clone(), Busy::new());
+                // The compositor may be busy; closing must not wait for it.
+                std::thread::spawn(move || {
+                    binds.remove();
+                    drop(busy);
+                });
+            }
+            Inner::Roadbed(watch) => {
+                watch.closed.store(true, Ordering::SeqCst);
+                let _ = self.events.shutdown(std::net::Shutdown::Both);
+            }
+        }
     }
 }
 
@@ -170,11 +195,48 @@ pub(crate) fn watch_events(
     on_event: impl Fn(Event) + Send + 'static,
 ) -> Option<Presses> {
     let c = crate::active_candidate()?;
-    if c.name != crate::HYPRLAND {
-        return None;
+    match c.name {
+        crate::HYPRLAND => {
+            let name = scoped(name, crate::runtime_override().as_deref());
+            watch_at(&c.socket, name, on_event)
+        }
+        crate::ROADBED => watch_roadbed_at(&c.socket, on_event),
+        _ => None,
     }
-    let name = scoped(name, crate::runtime_override().as_deref());
-    watch_at(&c.socket, name, on_event)
+}
+
+fn watch_roadbed_at(socket: &Path, on_event: impl Fn(Event) + Send + 'static) -> Option<Presses> {
+    let events = crate::niri::event_stream_at(socket).ok()?;
+    let reader = events.try_clone().ok()?;
+    let watch = Arc::new(RoadbedWatch {
+        closed: AtomicBool::new(false),
+        lost: AtomicBool::new(false),
+    });
+    let w = watch.clone();
+    std::thread::spawn(move || {
+        for line in BufReader::new(reader).split(b'\n') {
+            let Ok(line) = line else { break };
+            if w.closed.load(Ordering::SeqCst) {
+                break;
+            }
+            let text = String::from_utf8_lossy(&line);
+            let trimmed = text.trim();
+            if trimmed.starts_with("{\"Err\":") {
+                break;
+            }
+            if let Some(p) = parse_roadbed_press(trimmed) {
+                on_event(Event::Press(p));
+            }
+        }
+        if !w.closed.load(Ordering::SeqCst) {
+            w.lost.store(true, Ordering::SeqCst);
+            on_event(Event::Lost);
+        }
+    });
+    Some(Presses {
+        inner: Inner::Roadbed(watch),
+        events,
+    })
 }
 
 fn watch_at(
@@ -221,7 +283,10 @@ fn watch_at(
             on_event(Event::Lost);
         }
     });
-    Some(Presses { binds, events })
+    Some(Presses {
+        inner: Inner::Hyprland(binds),
+        events,
+    })
 }
 
 /// The name binds and press events go by: the drawer's, safe to put in Lua,
@@ -292,6 +357,31 @@ fn parse(line: &str, name: &str) -> Option<Press> {
     Some(Press {
         x: w.next()?.parse().ok()?,
         y: w.next()?.parse().ok()?,
+    })
+}
+
+/// A press out of one line of Roadbed's `EventStream`.
+fn parse_roadbed_press(line: &str) -> Option<Press> {
+    if !line.contains("\"RoadbedPointerPress\"") {
+        return None;
+    }
+    #[derive(serde::Deserialize)]
+    struct Wrapper {
+        #[serde(rename = "RoadbedPointerPress")]
+        press: Payload,
+    }
+    #[derive(serde::Deserialize)]
+    struct Payload {
+        x: f64,
+        y: f64,
+        #[serde(default)]
+        #[allow(dead_code)]
+        button: u32,
+    }
+    let parsed: Wrapper = serde_json::from_str(line).ok()?;
+    (parsed.press.x.is_finite() && parsed.press.y.is_finite()).then_some(Press {
+        x: parsed.press.x,
+        y: parsed.press.y,
     })
 }
 
@@ -602,5 +692,103 @@ mod tests {
         let l = f.log();
         assert_eq!(l.len(), 3, "{l:?}");
         assert_ne!(l[0], l[2]);
+    }
+
+    #[test]
+    fn parses_roadbed_pointer_press_lines() {
+        assert_eq!(
+            parse_roadbed_press(r#"{"RoadbedPointerPress":{"x":2710.5,"y":1412.0,"button":272}}"#),
+            Some(Press {
+                x: 2710.5,
+                y: 1412.0
+            })
+        );
+        assert_eq!(parse_roadbed_press(r#"{"Ok":"Handled"}"#), None);
+        assert_eq!(
+            parse_roadbed_press(r#"{"WorkspacesChanged":{"workspaces":[]}}"#),
+            None
+        );
+        assert_eq!(
+            parse_roadbed_press(r#"{"RoadbedPointerPress":{"x":"bad","y":1.0,"button":272}}"#),
+            None
+        );
+    }
+
+    #[test]
+    fn watches_roadbed_event_stream_and_handles_drop_disconnect_and_err() {
+        // Normal press streaming and clean shutdown without Event::Lost.
+        let dir = Scratch::new("rb-press");
+        let sock = dir.join("roadbed.wayland-1.1.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut req = String::new();
+            BufReader::new(s.try_clone().unwrap())
+                .read_line(&mut req)
+                .unwrap();
+            assert_eq!(req, "\"EventStream\"\n");
+            s.write_all(b"{\"Ok\":\"Handled\"}\n").unwrap();
+            s.write_all(b"{\"WorkspacesChanged\":{\"workspaces\":[]}}\n")
+                .unwrap();
+            s.write_all(b"{\"RoadbedPointerPress\":{\"x\":3000.5,\"y\":250.0,\"button\":272}}\n")
+                .unwrap();
+            let _ = ev_tx.send(s);
+        });
+        let (tx, rx) = mpsc::channel();
+        let p = watch_roadbed_at(&sock, move |e| {
+            let _ = tx.send(e);
+        })
+        .unwrap();
+        let _keep = ev_rx.recv_timeout(WAIT).unwrap();
+        server.join().unwrap();
+        assert_eq!(
+            rx.recv_timeout(WAIT),
+            Ok(Event::Press(Press {
+                x: 3000.5,
+                y: 250.0
+            }))
+        );
+        assert!(!p.lost());
+        drop(p);
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+
+        // Server closing the stream emits Event::Lost.
+        let sock_disc = dir.join("roadbed-disc.sock");
+        let l_disc = UnixListener::bind(&sock_disc).unwrap();
+        std::thread::spawn(move || {
+            let (mut s, _) = l_disc.accept().unwrap();
+            let mut req = String::new();
+            BufReader::new(s.try_clone().unwrap())
+                .read_line(&mut req)
+                .unwrap();
+            let _ = s.write_all(b"{\"Ok\":\"Handled\"}\n");
+        });
+        let (tx, rx) = mpsc::channel();
+        let p = watch_roadbed_at(&sock_disc, move |e| {
+            let _ = tx.send(e);
+        })
+        .unwrap();
+        assert_eq!(rx.recv_timeout(WAIT), Ok(Event::Lost));
+        assert!(p.lost());
+
+        // {"Err":...} reply emits Event::Lost.
+        let sock_err = dir.join("roadbed-err.sock");
+        let l_err = UnixListener::bind(&sock_err).unwrap();
+        std::thread::spawn(move || {
+            let (mut s, _) = l_err.accept().unwrap();
+            let mut req = String::new();
+            BufReader::new(s.try_clone().unwrap())
+                .read_line(&mut req)
+                .unwrap();
+            let _ = s.write_all(b"{\"Err\":\"stream disabled\"}\n");
+        });
+        let (tx, rx) = mpsc::channel();
+        let p = watch_roadbed_at(&sock_err, move |e| {
+            let _ = tx.send(e);
+        })
+        .unwrap();
+        assert_eq!(rx.recv_timeout(WAIT), Ok(Event::Lost));
+        assert!(p.lost());
     }
 }
