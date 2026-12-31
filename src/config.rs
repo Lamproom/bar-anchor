@@ -326,7 +326,12 @@ impl Config {
     pub fn apply(&self) -> anyhow::Result<PathBuf> {
         let path = self.save()?;
         if let Some(dir) = crate::palette::state_dir() {
-            crate::palette::write_theme_to_with(&dir, crate::palette::active_theme(), self)?;
+            crate::palette::write_theme_to_with_scrim(
+                &dir,
+                crate::palette::active_theme(),
+                self,
+                crate::palette::compositor_owns_scrim(),
+            )?;
         }
         Ok(path)
     }

@@ -101,6 +101,73 @@ fn parse_ok_handled(raw: &str, label: &str) -> Result<()> {
     bail!("unexpected {label} reply: {}", raw.trim())
 }
 
+/// Parses a `major.minor.patch` semver triple from a Roadbed version string.
+pub fn parse_version_triple(raw: &str) -> Option<(u32, u32, u32)> {
+    for tok in raw.split(|c: char| !(c.is_ascii_digit() || c == '.')) {
+        let mut parts = tok.split('.');
+        let (Some(maj), Some(min), Some(pat)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        if parts.next().is_some() {
+            continue;
+        }
+        if let (Ok(a), Ok(b), Ok(c)) = (maj.parse(), min.parse(), pat.parse()) {
+            return Some((a, b, c));
+        }
+    }
+    None
+}
+
+/// Returns the semver triple reported by the installed `roadbed --version` binary.
+#[cfg(unix)]
+pub fn disk_version_triple() -> Option<(u32, u32, u32)> {
+    let out = std::process::Command::new("roadbed")
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let stdout = String::from_utf8(out.stdout).ok()?;
+    parse_version_triple(&stdout)
+}
+
+#[cfg(not(unix))]
+pub fn disk_version_triple() -> Option<(u32, u32, u32)> {
+    None
+}
+
+/// Returns the active Roadbed version triple from live IPC when running under
+/// Roadbed, or from `roadbed --version` when no compositor is active and
+/// `BAR_ANCHOR_STATE_DIR` is unset.
+#[cfg(unix)]
+pub fn version_triple() -> Option<(u32, u32, u32)> {
+    match crate::Compositor::current() {
+        Some(crate::Compositor::Roadbed) => {
+            let reply = query("Version").ok()?;
+            let v: serde_json::Value = serde_json::from_str(&reply).ok()?;
+            let ver = v.get("Ok")?.get("Version")?.as_str()?;
+            parse_version_triple(ver)
+        }
+        Some(_) => None,
+        None if std::env::var_os("BAR_ANCHOR_STATE_DIR").is_none() => disk_version_triple(),
+        None => None,
+    }
+}
+
+#[cfg(not(unix))]
+pub fn version_triple() -> Option<(u32, u32, u32)> {
+    None
+}
+
+/// True when the active (or launching) Roadbed supports per-rule `passes` and `offset`.
+pub fn supports_per_rule_blur() -> bool {
+    version_triple().is_some_and(|v| v >= (0, 2, 2))
+}
+
+/// True when the active (or launching) Roadbed supports unified scrim `tint` and fade timings.
+pub fn supports_scrim_fade() -> bool {
+    version_triple().is_some_and(|v| v >= (0, 2, 3))
+}
+
 /// Basic Roadbed runtime info and capability flags from `Request::RoadbedInfo`.
 ///
 /// The `locked`, `honors_activation`, `cursor_x`, and `cursor_y` fields default
@@ -983,5 +1050,16 @@ mod tests {
         assert_eq!(fbo.monitor.as_deref(), Some("DP-3"));
         assert_eq!((fbo.x, fbo.y), (640.0, 1422.0));
         ho.join().unwrap();
+    }
+
+    #[test]
+    fn parse_version_triple_handles_roadbed_formats() {
+        assert_eq!(
+            parse_version_triple("roadbed 0.2.3 (abc123, niri 26.12)"),
+            Some((0, 2, 3))
+        );
+        assert_eq!(parse_version_triple("0.2.1"), Some((0, 2, 1)));
+        assert_eq!(parse_version_triple("1.2.3.4"), None);
+        assert_eq!(parse_version_triple("unknown"), None);
     }
 }
