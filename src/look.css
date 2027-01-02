@@ -36,7 +36,7 @@ window.drawer tooltip { background: @ba_menu; color: @ba_fg; border: 1px solid @
 .violet { color: @ba_violet; }
 .num { font-feature-settings: "tnum"; }
 .title { font-weight: bold; font-size: 14px; }
-.section { color: @ba_dim; font-size: 10px; letter-spacing: 1.5px; }
+.section { color: @ba_dim; font-size: 10.5px; letter-spacing: 1.5px; }
 
 /* ---- tabs (Direction A underline rail) ---- */
 .tabs {

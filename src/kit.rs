@@ -1246,6 +1246,7 @@ pub(crate) mod tests {
             panel.append(tabs.widget());
 
             let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+            content.append(&widgets::label("SECTION", &["section"]));
             let c = card(Some(Status::Burn), Emphasis::Tint);
             let b = badge("PORTAL", Some(Status::Burn));
             c.append(&heading(

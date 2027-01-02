@@ -441,7 +441,7 @@ impl Config {
                 si(12.0),
                 si(12.0),
                 s(14.0),
-                s(10.0),
+                s(10.5),
                 s(14.0),
                 s(12.0),
                 s(11.0),
@@ -584,7 +584,7 @@ mod tests {
         let css = cfg.override_css();
         assert!(css.contains("window.drawer { font-size: 15px; }"), "{css}");
         assert!(
-            css.contains(".section { font-size: 11.5px; font-weight: bold; }"),
+            css.contains(".section { font-size: 12px; font-weight: bold; }"),
             "{css}"
         );
         assert!(
