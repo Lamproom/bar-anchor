@@ -1,7 +1,7 @@
 [package]
 name = "bar-anchor"
 description = "Open a panel from the bar icon that was clicked: compositor anchoring and placement"
-version = "0.17.3"
+version = "0.18.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
@@ -20,6 +20,12 @@ toml = "1"
 gtk = ["dep:gtk", "dep:gtk4-layer-shell", "dep:async-channel", "dep:glib-unix", "dep:libc"]
 # The PipeWire half of `screencast`. Linux only; a stub elsewhere.
 screencast = ["dep:pipewire"]
+# Shared Wayland data-control clipboard helpers. Linux only; stubs elsewhere.
+clipboard = ["dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-wlr", "dep:libc"]
+# Shared Wayland virtual-keyboard paste helpers. Linux only; stubs elsewhere.
+paste = ["dep:wayland-client", "dep:wayland-protocols-misc", "dep:libc"]
+# Shared Freedesktop D-Bus notification helpers. Linux only; stubs elsewhere.
+notify = ["dep:zbus", "dep:futures-core"]
 
 [target.'cfg(unix)'.dependencies]
 socket2 = "0.6"
@@ -31,3 +37,9 @@ async-channel = { version = "2", optional = true }
 glib-unix = { version = "0.22", optional = true }
 libc = { version = "0.2", optional = true }
 pipewire = { version = "0.10", optional = true }
+wayland-client = { version = "0.31", optional = true }
+wayland-protocols = { version = "0.32", features = ["client", "staging"], optional = true }
+wayland-protocols-wlr = { version = "0.3", features = ["client"], optional = true }
+wayland-protocols-misc = { version = "0.3", features = ["client"], optional = true }
+zbus = { version = "6", default-features = false, features = ["default-rt"], optional = true }
+futures-core = { version = "0.3", optional = true }

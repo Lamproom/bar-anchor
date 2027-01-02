@@ -24,6 +24,7 @@
 #[cfg(all(target_os = "linux", feature = "gtk"))]
 pub mod boot;
 pub mod catalog;
+pub mod clipboard;
 pub mod config;
 #[cfg(unix)]
 pub mod control;
@@ -50,9 +51,11 @@ pub mod motion;
 pub mod niri;
 #[cfg(unix)]
 mod niri_binds;
+pub mod notify;
 #[cfg(all(target_os = "linux", feature = "gtk"))]
 pub mod outside;
 pub mod palette;
+pub mod paste;
 mod place;
 #[cfg(unix)]
 pub mod press;
@@ -66,6 +69,8 @@ pub mod sway;
 pub mod systemd;
 #[cfg(test)]
 mod testing;
+#[cfg(all(target_os = "linux", any(feature = "clipboard", feature = "paste")))]
+mod wayland;
 #[cfg(all(target_os = "linux", feature = "gtk"))]
 pub mod widgets;
 pub mod wm;

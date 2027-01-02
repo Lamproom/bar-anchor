@@ -84,9 +84,24 @@ fn app_css_for(css: &str, scale: crate::config::Scale) -> String {
     out
 }
 
-/// Where overrides for every drawer live.
+/// Where overrides for every drawer live. Honors a non-empty
+/// `BAR_ANCHOR_STYLE` override before falling back to
+/// `~/.config/bar-anchor/style.css`.
 pub fn shared_style_file() -> Option<PathBuf> {
-    crate::config::config_dir().map(|d| d.join("bar-anchor").join("style.css"))
+    shared_style_file_from(
+        std::env::var_os("BAR_ANCHOR_STYLE"),
+        crate::config::config_dir(),
+    )
+}
+
+fn shared_style_file_from(
+    env_override: Option<std::ffi::OsString>,
+    config_dir: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(ov) = env_override.filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(ov));
+    }
+    config_dir.map(|d| d.join("bar-anchor").join("style.css"))
 }
 
 struct TrackedCss {
@@ -400,8 +415,17 @@ mod tests {
 
     #[test]
     fn overrides_live_under_config() {
-        let f = shared_style_file().unwrap();
-        assert!(f.ends_with("bar-anchor/style.css"));
+        let f = shared_style_file_from(None, Some(PathBuf::from("/tmp/cfg"))).unwrap();
+        assert_eq!(f, PathBuf::from("/tmp/cfg/bar-anchor/style.css"));
+        let empty =
+            shared_style_file_from(Some("".into()), Some(PathBuf::from("/tmp/cfg"))).unwrap();
+        assert_eq!(empty, PathBuf::from("/tmp/cfg/bar-anchor/style.css"));
+        let custom = shared_style_file_from(
+            Some("/tmp/custom-style.css".into()),
+            Some(PathBuf::from("/tmp/cfg")),
+        )
+        .unwrap();
+        assert_eq!(custom, PathBuf::from("/tmp/custom-style.css"));
     }
 
     #[test]

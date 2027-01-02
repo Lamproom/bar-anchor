@@ -83,14 +83,20 @@ if [[ "$(uname -s)" == Linux ]]; then
 
   echo "pre-push: test (gtk,screencast)" >&2
   cargo test --features gtk,screencast --locked
+
+  echo "pre-push: clippy (all-features)" >&2
+  cargo clippy --all-targets --all-features --locked -- -D warnings
+
+  echo "pre-push: test (all-features)" >&2
+  cargo test --all-features --locked
 fi
 
 for target in x86_64-pc-windows-gnu aarch64-apple-darwin; do
   if rustup target list --installed | grep -qx "$target"; then
     echo "pre-push: clippy ($target)" >&2
     cargo clippy --all-targets --locked --target "$target" -- -D warnings
-    echo "pre-push: clippy ($target, screencast)" >&2
-    cargo clippy --all-targets --features screencast --locked --target "$target" -- -D warnings
+    echo "pre-push: clippy ($target, screencast,clipboard,paste,notify)" >&2
+    cargo clippy --all-targets --features screencast,clipboard,paste,notify --locked --target "$target" -- -D warnings
   else
     echo "pre-push: skipped $target; run rustup target add $target to check it" >&2
   fi

@@ -533,6 +533,42 @@ pub struct SwitchHandle {
 }
 
 impl SwitchHandle {
+    /// Creates a confirmation-only `gtk::Switch` whose visual knob stays at
+    /// its confirmed `state` until the caller invokes [`SwitchHandle::sync`].
+    pub fn new(
+        name: &str,
+        accessible_label: &str,
+        active: bool,
+        sensitive: bool,
+        on_toggle: impl Fn(bool) + 'static,
+    ) -> SwitchHandle {
+        let sw = gtk::Switch::new();
+        if !name.is_empty() {
+            sw.set_widget_name(name);
+        }
+        sw.set_focus_on_click(false);
+        sw.set_valign(gtk::Align::Center);
+        sw.set_active(active);
+        sw.set_state(active);
+        sw.set_sensitive(sensitive);
+        if !accessible_label.is_empty() {
+            sw.update_property(&[gtk::accessible::Property::Label(accessible_label)]);
+        }
+        let guard = Rc::new(Cell::new(false));
+        let upd = guard.clone();
+        sw.connect_state_set(move |sw, want| {
+            if upd.get() {
+                return gtk::glib::Propagation::Proceed;
+            }
+            on_toggle(want);
+            let prev = upd.replace(true);
+            sw.set_active(sw.state());
+            upd.set(prev);
+            gtk::glib::Propagation::Stop
+        });
+        SwitchHandle { switch: sw, guard }
+    }
+
     /// Updates the switch to reflect confirmed state without triggering `on_toggle`.
     pub fn sync(&self, active: bool, sensitive: bool) {
         let prev = self.guard.replace(true);
@@ -579,30 +615,9 @@ pub fn switch_row(
     }
     row.append(&text_col);
 
-    let sw = gtk::Switch::new();
-    if !name.is_empty() {
-        sw.set_widget_name(name);
-    }
-    sw.set_focus_on_click(false);
-    sw.set_valign(gtk::Align::Center);
-    sw.set_active(active);
-    sw.set_state(active);
-    sw.set_sensitive(sensitive);
-    sw.update_property(&[gtk::accessible::Property::Label(title)]);
-    let guard = Rc::new(Cell::new(false));
-    let upd = guard.clone();
-    sw.connect_state_set(move |sw, want| {
-        if upd.get() {
-            return gtk::glib::Propagation::Proceed;
-        }
-        on_toggle(want);
-        let prev = upd.replace(true);
-        sw.set_active(sw.state());
-        upd.set(prev);
-        gtk::glib::Propagation::Stop
-    });
-    row.append(&sw);
-    (row, SwitchHandle { switch: sw, guard })
+    let handle = SwitchHandle::new(name, title, active, sensitive, on_toggle);
+    row.append(handle.switch());
+    (row, handle)
 }
 
 /// Scrolled body wrapped in an `Overlay` with a bottom scroll cue that appears
